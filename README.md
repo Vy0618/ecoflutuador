@@ -521,52 +521,38 @@ na Raspberry com UART pelos GPIOs, siga o
 
 #### Firmware e ferramentas
 
-O PlatformIO instala as bibliotecas declaradas em `platformio.ini`. Instale o
-[PlatformIO Core](https://docs.platformio.org/en/latest/core/installation/index.html)
-ou use o terminal do PlatformIO no VS Code para executar `pio`. Na Arduino IDE,
-instale o core Arduino-ESP32, selecione **ESP32 Dev Module** e instale Adafruit
-SSD1306 e Adafruit GFX Library com suas dependências. Essas bibliotecas são
-necessárias para compilar o sketch também quando o modo de saída é motores.
+O PlatformIO instala as bibliotecas declaradas em `platformio.ini`. Para
+compilar ou gravar pelo terminal, instale o PlatformIO Core no `.venv` criado
+acima. Execute os comandos a partir da raiz do repositório.
 
-Confira qual instalação do PlatformIO o terminal usa:
+**Linux (incluindo Raspberry Pi)**
 
 ```bash
-type -a pio
-pio --version
+.venv/bin/python -m pip install "platformio==6.1.19"
+.venv/bin/python -m platformio --version
 ```
 
-Se `/usr/bin/pio` mostrar o erro `resultcallback`, o terminal está usando uma
-instalação antiga incompatível com o Click do sistema. Neste computador existe
-um PlatformIO 6.1.19 em `~/.platformio/penv/bin/pio`. Use-o diretamente:
+**Windows (PowerShell)**
 
-```bash
-~/.platformio/penv/bin/pio run --project-dir firmware/ControleESP32 --environment esp32-usb --target upload --upload-port /dev/ttyUSB0
+```powershell
+.venv\Scripts\python.exe -m pip install "platformio==6.1.19"
+.venv\Scripts\python.exe -m platformio --version
 ```
 
-Para que `pio` use essa instalação na sessão atual do Bash:
+A saída esperada é `PlatformIO Core, version 6.1.19`. Os comandos de
+compilação e gravação deste guia usam o Python do `.venv` diretamente e
+funcionam mesmo sem ativá-lo. No Windows, use o caminho do Python mostrado acima.
 
-```bash
-export PATH="$HOME/.platformio/penv/bin:$PATH"
-hash -r
-pio --version
-```
+Se `pio --version` abrir `/usr/bin/pio` e falhar em `resultcallback`, o Bash
+selecionou um PlatformIO antigo, incompatível com a versão instalada do Click.
+Adicionar `~/.platformio/penv/bin` ao `PATH` só funciona se houver um executável
+`pio` naquele diretório. Execute a instalação acima e use
+`.venv/bin/python -m platformio` para selecionar a versão do projeto.
 
-O caminho depende da instalação de cada máquina. O
-[guia do PlatformIO](https://docs.platformio.org/en/latest/core/installation/troubleshooting.html#multiple-platformio-cores-in-a-system)
-descreve os conflitos entre versões instaladas.
-
-Neste ambiente local, `.venv/bin/pio` também aponta para o PlatformIO 6.1.19.
-Reative o venv e limpe o cache de comandos do Bash para usar esse caminho:
-
-```bash
-source .venv/bin/activate
-hash -r
-command -v pio
-pio --version
-```
-
-O caminho esperado é o `pio` dentro de `.venv/bin/`. Esse vínculo pertence ao
-ambiente local; ao criar um novo venv em outra máquina, prepare o PlatformIO nela.
+Se usar a extensão PlatformIO IDE no VS Code, ela já inclui o Core. Na Arduino
+IDE, instale o core Arduino-ESP32, selecione **ESP32 Dev Module** e instale
+Adafruit SSD1306 e Adafruit GFX Library com suas dependências. Essas bibliotecas
+são necessárias para compilar o sketch também quando o modo de saída é motores.
 
 ### Seleção de OLED ou motores
 
@@ -729,8 +715,8 @@ um cabo USB de dados. Liste as portas:
 Compile e grave o perfil **USB**, substituindo a porta pelo dispositivo listado:
 
 ```bash
-pio run --project-dir firmware/ControleESP32 --environment esp32-usb
-pio run --project-dir firmware/ControleESP32 --environment esp32-usb --target upload --upload-port /dev/ttyUSB0
+.venv/bin/python -m platformio run --project-dir firmware/ControleESP32 --environment esp32-usb
+.venv/bin/python -m platformio run --project-dir firmware/ControleESP32 --environment esp32-usb --target upload --upload-port /dev/ttyUSB0
 ```
 
 Na Arduino IDE, use `ECO_SERIAL_USB=1` antes de gravar. No Windows, a porta de
@@ -821,10 +807,13 @@ instalação no Lite. Ajuste `--camera-index` se a webcam não for o índice zer
 
 Escolha `--output oled` para a tela ou `--output motors` para os motores no Python.
 Grave o perfil
-**UART2** pelo cabo USB da ESP32, usando o computador de programação ou a Pi:
+**UART2** pelo cabo USB da ESP32, usando o computador de programação ou a Pi.
+
+Na máquina que vai gravar, siga a [instalação do PlatformIO no
+`.venv`](#firmware-e-ferramentas) antes de executar:
 
 ```bash
-pio run --project-dir firmware/ControleESP32 --environment esp32 --target upload --upload-port /dev/ttyUSB0
+.venv/bin/python -m platformio run --project-dir firmware/ControleESP32 --environment esp32 --target upload --upload-port /dev/ttyUSB0
 ```
 
 Na Arduino IDE, use `ECO_SERIAL_USB=0`. A porta USB acima serve para gravar;
@@ -1090,10 +1079,10 @@ após três segundos.
 
 ```bash
 # Compilar UART2 sem gravar
-pio run --project-dir firmware/ControleESP32 --environment esp32
+.venv/bin/python -m platformio run --project-dir firmware/ControleESP32 --environment esp32
 
 # Compilar USB sem gravar
-pio run --project-dir firmware/ControleESP32 --environment esp32-usb
+.venv/bin/python -m platformio run --project-dir firmware/ControleESP32 --environment esp32-usb
 
 # Executar testes sem câmera, serial ou motores físicos
 .venv/bin/python -B -m unittest discover -s tests -v
