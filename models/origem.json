@@ -8,19 +8,19 @@
   "files": [
     {
       "source": "aquamonitor/backend/detection/models/frozen_inference_graph.pb",
-      "destination": "models/frozen_inference_graph.pb",
+      "destination": "models/ssd_ecoflutuador/frozen_inference_graph.pb",
       "sha256": "3c95e720eed1bbaf264048ab8fbe6765e5b3a64fafe64020cd53ecd14ccf2c58",
       "identical_to_source": true
     },
     {
       "source": "aquamonitor/backend/detection/models/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt",
-      "destination": "models/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt",
+      "destination": "models/ssd_ecoflutuador/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt",
       "sha256": "1b66fa9884a25a1a12ab688b8c5fc4a41143d2111d89f7cd1c1536707a3ef1f6",
       "identical_to_source": true
     },
     {
       "source": "aquamonitor/backend/detection/models/coco.names",
-      "destination": "models/coco.names",
+      "destination": "models/ssd_ecoflutuador/coco.names",
       "sha256": "8925173e1b0aabfaefda27de2bb908233bb8fb6e7582323d72988e4be15a5f0b",
       "identical_to_source": true
     },

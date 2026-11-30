@@ -126,7 +126,7 @@ Seu trabalho segue esta ordem:
 
 `CONFIG_FILE` usa `__file__`, que identifica o próprio arquivo Python. Assim,
 a configuração padrão acompanha a localização do código. Um caminho como
-`models/coco.names` é resolvido em relação ao JSON, mesmo que o programa seja
+`models/ssd_ecoflutuador/coco.names` é resolvido em relação ao JSON, mesmo que o programa seja
 iniciado de outro diretório.
 
 A validação evita situações como FPS zero, dimensões negativas, confiança fora
@@ -1134,9 +1134,9 @@ Esses campos permitem observar a decisão. A confirmação serial é tratada por
 
 | Arquivo | Função |
 |---|---|
-| [frozen_inference_graph.pb](../../models/frozen_inference_graph.pb) | Modelo TensorFlow congelado em formato binário, com os dados treinados |
-| [ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt](../../models/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt) | Descrição textual compatível do grafo usado pelo OpenCV |
-| [coco.names](../../models/coco.names) | Associação entre IDs e nomes de classes |
+| [frozen_inference_graph.pb](../../models/ssd_ecoflutuador/frozen_inference_graph.pb) | Modelo TensorFlow congelado em formato binário, com os dados treinados |
+| [ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt](../../models/ssd_ecoflutuador/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt) | Descrição textual compatível do grafo usado pelo OpenCV |
+| [coco.names](../../models/ssd_ecoflutuador/coco.names) | Associação entre IDs e nomes de classes |
 | [origem.json](../../models/origem.json) | Registro de origem, caminhos e hashes dos arquivos de referência |
 
 Esses arquivos complementam o código Python. Os cálculos treinados de

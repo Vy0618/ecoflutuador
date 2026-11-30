@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from config import load_config
 from ecoflutuador.detection.types import Detection
 from ecoflutuador.navigation import Navigation
-from yolo_ecoflutuador import YoloDetector
+from models.yolo_ecoflutuador import YoloDetector
 
 spec = importlib.util.spec_from_file_location("recognition_yolo", ROOT / "object-ident.py")
 recognition = importlib.util.module_from_spec(spec)

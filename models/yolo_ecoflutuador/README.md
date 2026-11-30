@@ -1,7 +1,7 @@
 # YOLO para o EcoFlutuador
 
 Este pacote está integrado ao programa `object-ident.py` na raiz. Ele usa os
-pesos `models/best (1).pt` e compartilha o contrato `Detection` com
+pesos `models/yolo_ecoflutuador/models/best (1).pt` e compartilha o contrato `Detection` com
 `ecoflutuador.detection.types`.
 
 ```bash
@@ -12,7 +12,7 @@ python object-ident.py --detector yolo --serial-port /dev/ttyAMA0 --output motor
 
 O perfil ativo está em `config.json`, na seção `yolo`. A opção
 `--detector ssd_mobilenet` permite voltar ao SSD. Consulte o
-[README principal](../README.md#seleção-do-detector-ssd-mobilenet-ou-yolo).
+[README principal](../../README.md#seleção-do-detector-ssd-mobilenet-ou-yolo).
 
 ## Instalação
 
@@ -36,7 +36,7 @@ resolvidas para reproduzir a instalação.
 ## Integração
 
 ```python
-from yolo_ecoflutuador import YoloDetector
+from models.yolo_ecoflutuador import YoloDetector
 
 # Inicialize uma vez, fora do loop de navegação.
 detector = YoloDetector(

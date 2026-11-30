@@ -13,7 +13,7 @@ from ecoflutuador.image_processing import prepare_frame, restore_coordinates
 
 class DetectorTests(unittest.TestCase):
     def detector(self, classes):
-        models = ROOT / "models"
+        models = ROOT / "models" / "ssd_ecoflutuador"
         return SsdMobileNetDetector(
             models / "frozen_inference_graph.pb",
             models / "ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt",

@@ -6,9 +6,9 @@
     "fps": 30
   },
   "ssd_mobilenet": {
-    "model_path": "models/frozen_inference_graph.pb",
-    "config_path": "models/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt",
-    "labels_path": "models/coco.names",
+    "model_path": "models/ssd_ecoflutuador/frozen_inference_graph.pb",
+    "config_path": "models/ssd_ecoflutuador/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt",
+    "labels_path": "models/ssd_ecoflutuador/coco.names",
     "confidence_threshold": 0.45,
     "input_width": 320,
     "input_height": 320,
@@ -34,7 +34,7 @@
   },
   "detector": "ssd_mobilenet",
   "yolo": {
-    "model_path": "yolo_ecoflutuador/models/best (1).pt",
+    "model_path": "models/yolo_ecoflutuador/models/best (1).pt",
     "confidence_threshold": 0.45,
     "image_size": 320,
     "device": "cpu",

@@ -109,12 +109,12 @@ contínua. Ele é útil para comparar os detectores.
 | `ecoflutuador/detection/factory.py` | Criação do SSD/YOLO com parâmetros do JSON e preparação específica de cada modelo |
 | `ecoflutuador/detection/types.py` | Contrato `Detection` compartilhado |
 | `ecoflutuador/detection/ssd_mobilenet_detector.py` | Inferência SSD e filtros de classe/confiança |
-| `yolo_ecoflutuador/yolo_detector.py` | Inferência YOLO e filtros de classe/confiança |
+| `models/yolo_ecoflutuador/yolo_detector.py` | Inferência YOLO e filtros de classe/confiança |
 | `ecoflutuador/image_processing.py` | Redução proporcional e restauração de caixas no fluxo SSD |
 | `ecoflutuador/regions.py` / `navigation.py` | Associação geométrica, seleção de alvo, histerese e decisão de movimento/parada |
 | `ecoflutuador/esp32_link.py` | Protocolo UART, confirmações, heartbeat e rastreamento das mensagens |
 | `ecoflutuador/command_log.py` | Registros JSONL com rotação e escrita protegida entre threads |
-| `models/` / `yolo_ecoflutuador/models/` | Pesos e arquivos auxiliares dos modelos |
+| `models/ssd_ecoflutuador/` / `models/yolo_ecoflutuador/models/` | Pesos e arquivos auxiliares dos modelos |
 | `firmware/ControleESP32/` | Firmware Arduino, sensores, ESCs e configuração do PlatformIO |
 | `tests/` | Testes de configuração, visão, controle, recuperação e firmware simulado |
 | `docs/` | Guias técnicos e registros históricos; alguns descrevem versões anteriores |
@@ -147,11 +147,16 @@ contínua. Ele é útil para comparar os detectores.
 │   ├── guias/estudo_do_codigo.md
 │   └── historico/diario.txt
 ├── firmware/ControleESP32/
-├── models/                     # SSD MobileNet
-├── yolo_ecoflutuador/
-│   ├── yolo_detector.py
-│   ├── types.py                # Reexporta o contrato compartilhado
-│   └── models/best (1).pt      # Pesos YOLO
+├── models/
+│   ├── origem.json             # Origem e hashes dos arquivos SSD
+│   ├── ssd_ecoflutuador/      # Pesos, grafo e rótulos SSD
+│   │   ├── frozen_inference_graph.pb
+│   │   ├── ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt
+│   │   └── coco.names
+│   └── yolo_ecoflutuador/
+│       ├── yolo_detector.py
+│       ├── types.py            # Reexporta o contrato compartilhado
+│       └── models/best (1).pt  # Pesos YOLO
 ├── tests/
 └── logs/                       # Gerados durante a execução
 ```
@@ -557,7 +562,7 @@ junto com as dependências Python. Ative o ambiente virtual para usar o `pio`:
 ```bash
 source .venv/bin/activate
 python -m pip install -r requirements.txt
-pio --version
+.venv/bin/pio --version
 ```
 
 No Windows, ative o ambiente com `.venv\Scripts\Activate.ps1` no PowerShell.
@@ -565,15 +570,18 @@ O PlatformIO baixa as ferramentas e bibliotecas Arduino/ESP32 declaradas em
 `firmware/ControleESP32/platformio.ini` quando o firmware é compilado. Essas
 bibliotecas não são pacotes pip.
 
-Se houver outra instalação do PlatformIO no sistema, use `.venv/bin/pio`
-explicitamente no Linux/Raspberry ou `.venv\Scripts\pio.exe` no Windows.
+Neste ambiente, `pio` sem caminho resolve para `/usr/bin/pio` (PlatformIO
+4.3.4) e falha com `AttributeError: 'PlatformioCLI' object has no attribute
+'resultcallback'`. Use `.venv/bin/pio` no Linux/Raspberry ou
+`.venv\Scripts\pio.exe` no Windows. Isso seleciona a instalação funcional
+sem alterar os pacotes do sistema.
 Na Arduino IDE, instale o core Arduino-ESP32, selecione **ESP32 Dev Module**
 e instale Adafruit SSD1306 e Adafruit GFX Library com suas dependências.
 
 ### Seleção do detector: SSD MobileNet ou YOLO
 
 O SSD MobileNet continua como padrão. O modelo treinado em
-`yolo_ecoflutuador/models/best (1).pt` pode ser selecionado como alternativa,
+`models/yolo_ecoflutuador/models/best (1).pt` pode ser selecionado como alternativa,
 sem alterar o firmware ou a lógica de navegação. No ambiente virtual ativo:
 
 ```bash
@@ -598,7 +606,7 @@ absoluto do arquivo e os parâmetros efetivamente utilizados.
 
 A leitura acontece ao iniciar o programa. Depois de editar o JSON, reinicie a
 execução para aplicar as alterações; reconectar a serial ou reiniciar somente
-o processo do modelo não relê o arquivo. `yolo_ecoflutuador/config.example.json`
+o processo do modelo não relê o arquivo. `models/yolo_ecoflutuador/config.example.json`
 é apenas um exemplo e não é carregado pelo programa principal. Ao integrar os
 módulos em outro programa, use `create_detector(load_config())`; instanciar
 `YoloDetector()` diretamente usa os padrões do construtor, sem ler o JSON.
@@ -767,8 +775,8 @@ um cabo USB de dados. Liste as portas:
 Compile e grave o perfil **USB**, substituindo a porta pelo dispositivo listado:
 
 ```bash
-pio run --project-dir firmware/ControleESP32 --environment esp32-usb
-pio run --project-dir firmware/ControleESP32 --environment esp32-usb --target upload --upload-port /dev/ttyUSB0
+.venv/bin/pio run --project-dir firmware/ControleESP32 --environment esp32-usb
+.venv/bin/pio run --project-dir firmware/ControleESP32 --environment esp32-usb --target upload --upload-port /dev/ttyUSB0
 ```
 
 Na Arduino IDE, use `ECO_SERIAL_USB=1` antes de gravar. No Windows, a porta de
@@ -864,7 +872,7 @@ Grave o perfil
 **UART2** pelo cabo USB da ESP32, usando o computador de programação ou a Pi:
 
 ```bash
-pio run --project-dir firmware/ControleESP32 --environment esp32 --target upload --upload-port /dev/ttyUSB0
+.venv/bin/pio run --project-dir firmware/ControleESP32 --environment esp32 --target upload --upload-port /dev/ttyUSB0
 ```
 
 Na Arduino IDE, use `ECO_SERIAL_USB=0`. A porta USB acima serve para gravar;
@@ -989,7 +997,7 @@ Edite [config.json](config.json) e reinicie o programa para aplicar as mudanças
 | `ssd_mobilenet.confidence_threshold` | `0.45` | Confiança mínima |
 | `ssd_mobilenet.input_width` / `input_height` | `320` / `320` | Entrada da rede |
 | `ssd_mobilenet.detection_types` | `["bottle", "cell phone"]` | Classes reconhecidas e usadas para navegação |
-| `yolo.model_path` | `yolo_ecoflutuador/models/best (1).pt` | Pesos do YOLO |
+| `yolo.model_path` | `models/yolo_ecoflutuador/models/best (1).pt` | Pesos do YOLO |
 | `yolo.confidence_threshold` | `0.45` | Confiança mínima do YOLO |
 | `yolo.image_size` | `320` | Tamanho solicitado para entrada do YOLO |
 | `yolo.device` | `cpu` | Dispositivo usado na inferência YOLO |
@@ -1032,10 +1040,10 @@ Os valores e seus efeitos estão em
 Os caminhos do modelo são relativos ao JSON:
 
 ```text
-models/frozen_inference_graph.pb
-models/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt
-models/coco.names
-yolo_ecoflutuador/models/best (1).pt
+models/ssd_ecoflutuador/frozen_inference_graph.pb
+models/ssd_ecoflutuador/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt
+models/ssd_ecoflutuador/coco.names
+models/yolo_ecoflutuador/models/best (1).pt
 ```
 
 `coco.names` usa um nome por linha, com o ID definido pela posição. A origem e
@@ -1139,10 +1147,10 @@ após três segundos.
 
 ```bash
 # Compilar UART2 sem gravar
-pio run --project-dir firmware/ControleESP32 --environment esp32
+.venv/bin/pio run --project-dir firmware/ControleESP32 --environment esp32
 
 # Compilar USB sem gravar
-pio run --project-dir firmware/ControleESP32 --environment esp32-usb
+.venv/bin/pio run --project-dir firmware/ControleESP32 --environment esp32-usb
 
 # Executar testes sem câmera, serial ou motores físicos
 .venv/bin/python -B -m unittest discover -s tests -v

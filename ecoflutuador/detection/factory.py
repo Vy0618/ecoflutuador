@@ -7,7 +7,7 @@ def create_detector(config):
     backend = config.get("detector", "ssd_mobilenet")
     model = config[backend]
     if backend == "yolo":
-        from yolo_ecoflutuador import YoloDetector
+        from models.yolo_ecoflutuador import YoloDetector
         return YoloDetector(
             model_path=model["model_path"],
             confidence_threshold=model["confidence_threshold"],
