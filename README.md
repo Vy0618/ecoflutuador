@@ -29,19 +29,20 @@ Para estudar os arquivos e a comunicação serial, consulte o
 
 | Dependência | Uso | Restrição no `requirements.txt` |
 |---|---|---|
-| `opencv-python` | Webcam, SSD via `cv2.dnn`, desenho e janela | `>=4.8,<5` |
+| `opencv-python` | Webcam, SSD e YOLO ONNX via `cv2.dnn`, desenho e janela | `>=4.14,<5` |
 | `numpy` | Arrays de imagem e dados da inferência | `>=1.24,<3` |
 | `pyserial` | Comunicação serial com a ESP32 | `>=3.5,<4` |
-| `ultralytics` | Carregamento e inferência dos pesos YOLO | `==8.4.192` |
 | `platformio` | Compilação e gravação do firmware | `>=6.1.19,<7` |
 
 O único arquivo de dependências Python é o `requirements.txt` da raiz.
-PyTorch e torchvision são resolvidos como dependências do Ultralytics.
-O ambiente local de desenvolvimento usa Python 3.12; a instalação na Raspberry
-precisa de pacotes compatíveis com seu Python e arquitetura.
+O YOLO usa um arquivo ONNX executado pelo OpenCV em CPU. A instalação não
+inclui PyTorch, Ultralytics, CUDA nem bibliotecas NVIDIA.
+O ambiente local de desenvolvimento usa Python 3.12. Na Raspberry, use um
+sistema 64 bits (aarch64) e um Python compatível com os pacotes listados.
 A biblioteca padrão fornece `multiprocessing`, `threading`, `queue`, `dataclasses`,
 `json`, `logging`, `argparse`, `pathlib`, `time` e `unittest`, entre outros módulos.
-O SSD em formato TensorFlow é executado pelo OpenCV e não requer o pacote TensorFlow.
+O SSD em formato TensorFlow também é executado pelo OpenCV e não requer
+o pacote Python TensorFlow.
 
 ### Firmware e ferramentas
 
@@ -84,13 +85,13 @@ No reconhecimento ao vivo, o trabalho é dividido em quatro partes:
 
 SSD e YOLO devolvem o mesmo contrato `Detection`: classe, confiança e caixa
 `(x1, y1, x2, y2)`, com centro calculado a partir da caixa. O SSD usa a preparação
-proporcional e restauração de coordenadas; o YOLO recebe BGR original e faz seu
-próprio pré-processamento. A navegação usa `detection_types` da seção do modelo
+proporcional e restauração de coordenadas; o YOLO recebe BGR original, cria a entrada quadrada com padding e restaura
+as coordenadas após a inferência ONNX. A navegação usa `detection_types` da seção do modelo
 selecionado: o perfil SSD inclui `bottle` e `cell phone`, e o perfil YOLO, `bottle`.
 
-A detecção continua durante a espera pelo sensor e durante falhas da UART.
-Isso não autoriza movimento: o controle exige conexão pronta, sensor liberado e
-uma decisão com menos de 1,5 s desde a captura. Após reconectar ou mudar a janela
+A câmera pode exibir vídeo durante a espera, mas a inferência e as caixas
+aguardam `INICIAR:1`. O controle exige conexão pronta, sensor liberado e
+uma decisão com menos de 2,5 s desde a captura. Após reconectar ou mudar a janela
 do sensor, resultados de imagens anteriores à transição são descartados.
 A ESP32 mantém o PWM, a janela de 30 s e o watchdog de 3 s localmente.
 
@@ -156,7 +157,10 @@ contínua. Ele é útil para comparar os detectores.
 │   └── yolo_ecoflutuador/
 │       ├── yolo_detector.py
 │       ├── types.py            # Reexporta o contrato compartilhado
-│       └── models/best (1).pt  # Pesos YOLO
+│       └── models/
+│           ├── best (1).onnx   # Modelo usado em CPU
+│           ├── classes.txt     # Classes do modelo
+│           └── best (1).pt     # Checkpoint original, não usado na execução
 ├── tests/
 └── logs/                       # Gerados durante a execução
 ```
@@ -197,8 +201,8 @@ flowchart TD
     RESTART --> MODEL
 ```
 
-As setas representam troca de dados entre componentes concorrentes. O vídeo e
-a inferência continuam durante a recuperação da serial. A validade é conferida
+As setas representam troca de dados entre componentes concorrentes. O vídeo
+continua durante a recuperação da serial; a inferência aguarda a liberação do sensor. A validade é conferida
 pelo controle mesmo sem uma nova inferência; heartbeat não prolonga a vida da
 imagem. Ao encerrar, o sistema solicita parada e libera controle, processo do
 modelo, câmera, log e janela.
@@ -223,9 +227,9 @@ do objeto entrar na faixa inferior não provoca mais a parada.
 A seleção inicial prioriza a maior área, depois confiança e coordenadas para
 desempate. Depois o alvo é associado por sobreposição das caixas ou distância
 entre centros. A histerese evita trocas excessivas de direção nas divisórias.
-Uma perda breve mantém o último movimento por até 1000 ms desde a primeira
-inferência que identifica a perda. A constante `COMMAND_HOLD_MS` em `ecoflutuador/navigation.py` define esse prazo;
-`0` desativa a permanência. A referência só é liberada após o prazo e o número
+Uma perda breve mantém o último movimento pelo prazo `navigation.target_hold_ms`
+do `config.json` (1800 ms por padrão), contado desde a primeira inferência que
+identifica a perda. `0` desativa a permanência. A referência só é liberada após o prazo e o número
 configurado de inferências ausentes. Ao reencontrar o alvo, a contagem é zerada;
 uma perda posterior inicia outro prazo. Ausências consecutivas não o reiniciam.
 
@@ -443,7 +447,7 @@ tenha sua versão original dentro de `docs/`. A câmera é USB e o vídeo é exi
 `--no-display` permite executar sem janela.
 
 Na execução com `--output motors`, o comportamento atual exige a janela de
-30 s do sensor para movimentar os motores; a detecção continua fora da janela.
+30 s do sensor para iniciar a inferência e movimentar os motores.
 Sem serial, a câmera e a detecção também funcionam continuamente.
 
 ### Conteúdo
@@ -581,7 +585,7 @@ e instale Adafruit SSD1306 e Adafruit GFX Library com suas dependências.
 ### Seleção do detector: SSD MobileNet ou YOLO
 
 O SSD MobileNet continua como padrão. O modelo treinado em
-`models/yolo_ecoflutuador/models/best (1).pt` pode ser selecionado como alternativa,
+`models/yolo_ecoflutuador/models/best (1).onnx` pode ser selecionado como alternativa,
 sem alterar o firmware ou a lógica de navegação. No ambiente virtual ativo:
 
 ```bash
@@ -613,19 +617,21 @@ módulos em outro programa, use `create_detector(load_config())`; instanciar
 
 O argumento `--detector` prevalece sobre o campo `detector` do `config.json`.
 Sem esse campo nem argumento, configurações antigas continuam usando SSD.
-Somente os arquivos do modelo selecionado são exigidos; o SSD não requer
-Ultralytics nem PyTorch para executar, mas a instalação unificada já inclui
-as dependências do YOLO. Na Raspberry, a instalação depende da disponibilidade
-dos pacotes para o sistema e Python.
+Somente os arquivos do modelo selecionado são exigidos. Os dois detectores
+executam pelo OpenCV em CPU; `requirements.txt` não inclui PyTorch,
+Ultralytics nem pacotes CUDA/NVIDIA. O arquivo `.pt` foi preservado apenas como
+checkpoint de origem e não é carregado pelo programa.
 
 A seção `yolo` do JSON define `model_path` (relativo ao arquivo de configuração),
-`confidence_threshold`, `image_size`, `device` e `detection_types`. O perfil
+`labels_path`, `confidence_threshold`, `image_size`, `device` e
+`detection_types`. `device` deve ser `cpu`. O ONNX incluído foi exportado com
+entrada fixa de 320×320; outro tamanho exige um ONNX exportado para esse tamanho. O perfil
 incluído usa CPU, entrada de 320 pixels, confiança mínima de 0,45 e somente
 `bottle`. As classes selecionadas são conferidas com os nomes dos pesos;
 `cell phone` pertence ao perfil SSD e não deve ser copiada para este YOLO.
 
-O YOLO recebe o frame BGR original e faz seu próprio pré-processamento. Suas
-caixas já correspondem à imagem recebida; o redimensionamento da seção
+O YOLO recebe o frame BGR original, redimensiona com padding para preservar
+a proporção e restaura as caixas para a imagem recebida; o redimensionamento da seção
 `image_processing` permanece específico do fluxo SSD. Ambos devolvem o mesmo
 contrato `Detection` à seleção de alvo, às regiões e à comunicação UART.
 
@@ -637,7 +643,7 @@ python object-ident.py --detector yolo --image foto.jpg --image-output resultado
 
 O intervalo de 300 ms entre detecções não garante esse desempenho. A inferência
 roda em um processo separado do controle serial e da janela. Resultados com
-mais de 1,5 s desde a captura são descartados; se o modelo não entregar uma
+mais de 2,5 s desde a captura são descartados; se o modelo não entregar uma
 decisão válida, os motores ficam parados e o reconhecimento continua. Meça a
 latência na Raspberry: esse limite não deve ser ampliado para mascarar um
 modelo lento. O watchdog e a janela dos sensores continuam no firmware.
@@ -795,7 +801,7 @@ O programa consulta a placa, solicita parada, envia `CONFIG:MOTORES:1`,
 exige `CONFIG_OK:MOTORES:1`, espera `READY` e confirma outra parada. A preparação
 da saída leva cerca de três segundos. O controle dos motores aguarda
 `INICIAR:1`, enviado após o disparo do sensor, e opera na janela de 30 s.
-Câmera e inferência continuam funcionando durante a espera.
+A câmera pode exibir vídeo durante a espera; a inferência aguarda `INICIAR:1`.
 Isso vale para USB e UART2; é preciso gravar o firmware atualizado.
 
 A câmera continua aberta e a janela mostra as linhas e a parada enquanto
@@ -997,10 +1003,11 @@ Edite [config.json](config.json) e reinicie o programa para aplicar as mudanças
 | `ssd_mobilenet.confidence_threshold` | `0.45` | Confiança mínima |
 | `ssd_mobilenet.input_width` / `input_height` | `320` / `320` | Entrada da rede |
 | `ssd_mobilenet.detection_types` | `["bottle", "cell phone"]` | Classes reconhecidas e usadas para navegação |
-| `yolo.model_path` | `models/yolo_ecoflutuador/models/best (1).pt` | Pesos do YOLO |
+| `yolo.model_path` | `models/yolo_ecoflutuador/models/best (1).onnx` | Modelo YOLO usado pelo OpenCV |
+| `yolo.labels_path` | `models/yolo_ecoflutuador/models/classes.txt` | Nomes das classes na ordem da saída ONNX |
 | `yolo.confidence_threshold` | `0.45` | Confiança mínima do YOLO |
 | `yolo.image_size` | `320` | Tamanho solicitado para entrada do YOLO |
-| `yolo.device` | `cpu` | Dispositivo usado na inferência YOLO |
+| `yolo.device` | `cpu` | Único dispositivo aceito pelo detector ONNX |
 | `yolo.detection_types` | `["bottle"]` | Classes YOLO usadas para navegação |
 | `detection_interval_ms` | `300` | Intervalo mínimo entre inferências |
 | `image_processing.enabled` | `true` | Redução proporcional no fluxo SSD |
@@ -1010,12 +1017,13 @@ Edite [config.json](config.json) e reinicie o programa para aplicar as mudanças
 | `navigation.target_max_distance_px` | `90` | Distância máxima para associação por centro |
 | `navigation.target_min_iou` | `0.1` | Sobreposição mínima para associação |
 | `navigation.target_missing_frames` | `3` | Inferências ausentes para liberar o alvo |
+| `navigation.target_hold_ms` | `1800` | Prazo máximo do último movimento após perder o alvo, em milissegundos |
 
-Para ajustar a permanência do comando durante uma perda breve, edite a constante
-em [navigation.py](ecoflutuador/navigation.py) e reinicie o Python:
+Para ajustar a permanência do comando durante uma perda breve, edite
+`navigation.target_hold_ms` no `config.json` e reinicie o Python. Por exemplo:
 
-```python
-COMMAND_HOLD_MS = 1000
+```json
+"target_hold_ms": 1800
 ```
 
 O valor é em milissegundos desde a primeira inferência sem o alvo; `0` desativa a
@@ -1031,7 +1039,7 @@ por segundo, e o intervalo de 300 ms permite no máximo cerca de 3,3 inferência
 por segundo, se o modelo acompanhar esse ritmo. A captura real depende da
 câmera. O processo recebe o frame mais recente ao ficar livre, sem acumular
 trabalho. Meça a duração e a idade do resultado na Raspberry; uma imagem com
-1,5 s ou mais já não pode autorizar movimento no perfil atual.
+2,5 s ou mais já não pode autorizar movimento no perfil atual.
 
 Os prazos de validade, controle, reinício e reconexão estão na seção `runtime`.
 Os valores e seus efeitos estão em
@@ -1043,7 +1051,8 @@ Os caminhos do modelo são relativos ao JSON:
 models/ssd_ecoflutuador/frozen_inference_graph.pb
 models/ssd_ecoflutuador/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt
 models/ssd_ecoflutuador/coco.names
-models/yolo_ecoflutuador/models/best (1).pt
+models/yolo_ecoflutuador/models/best (1).onnx
+models/yolo_ecoflutuador/models/classes.txt
 ```
 
 `coco.names` usa um nome por linha, com o ID definido pela posição. A origem e
@@ -1138,7 +1147,7 @@ dentro do prazo de validade. Para este teste, grave o
 firmware atualizado, que informa a liberação contínua ou pelo HC-SR04.
 
 Falhas de comunicação solicitam `s`, invalidam a decisão e iniciam a reconexão
-automática sem encerrar o vídeo ou a inferência. Quando a serial está
+automática sem encerrar o vídeo. A inferência aguarda novamente o sensor. Quando a serial está
 totalmente indisponível, o watchdog da ESP32 aplica a parada. Comandos inválidos
 também param os motores. No modo manual, sem novas mensagens, a parada ocorre
 após três segundos.
@@ -1171,7 +1180,7 @@ a configuração JSON ajusta o reconhecimento.
 | Acesso negado à serial | Grupo da porta e outro programa usando o dispositivo |
 | OLED não mostra texto | Alimentação, SDA=23, SCL=22 e endereço `0x3C`; a tela mostra o estado desde a inicialização nos dois modos |
 | Motores não acionam | `--output motors`, confirmação `CONFIG_OK`, sensor quando habilitado, alimentação dos ESCs e pinagem |
-| Estado `aguardando_deteccao_recente` | Ver `inferencia_concluida`, `deteccao_descartada` e idade da imagem; o padrão aceita menos de 1,5 s |
+| Estado `aguardando_deteccao_recente` | Ver `inferencia_concluida`, `deteccao_descartada` e idade da imagem; o padrão aceita menos de 2,5 s |
 | Estado `reconectando` | Ver `serial_falha`, mensagens RX/TX, perfil do firmware e ligação da UART |
 | Reinícios frequentes do modelo | Ver `inferencia_falha`, pesos, dependências, memória e duração da inferência |
 | Paradas por timeout | Conferir `TIMEOUT:s`, tempos de confirmação, disponibilidade da UART e atividade do controle |
@@ -1223,8 +1232,8 @@ O reconhecimento ao vivo tem três responsabilidades separadas:
 
 O prazo de uma decisão começa na **captura**, não na conclusão da inferência.
 Ao vencer, o controle envia parada. Heartbeats não prolongam esse prazo.
-O limite de permanência após perder o alvo continua sendo de 1 s, podendo ser
-encurtado pela validade da imagem. O bloqueio da aproximação na faixa inferior
+O limite de permanência após perder o alvo vem de `navigation.target_hold_ms`
+(1,8 s por padrão) e pode ser encurtado pela validade da imagem. O bloqueio da aproximação na faixa inferior
 continua ativo até a perda confirmada do alvo ou uma nova janela do sensor.
 
 Uma falha de confirmação, timeout, reinicialização da ESP32 ou erro de protocolo
@@ -1238,7 +1247,7 @@ A seção `runtime` do `config.json` controla os prazos:
 
 | Campo | Padrão | Uso |
 |---|---:|---|
-| `result_max_age_s` | 1,5 s | Idade máxima da imagem que autoriza uma decisão; deve ser menor que 3 s |
+| `result_max_age_s` | 2,5 s | Idade máxima da imagem que autoriza uma decisão; deve ser menor que 3 s |
 | `control_interval_s` | 0,05 s | Espera entre ciclos de controle, além do tempo das operações serial |
 | `inference_timeout_s` | 10 s | Reinicia o processo se uma inferência não terminar |
 | `model_start_timeout_s` | 60 s | Limite para carregar o modelo no processo separado |
@@ -1299,8 +1308,8 @@ alvo, histerese, parada persistente, logs, serial com falhas, watchdog,
 inicialização dos ESCs e firmware OLED sem PWM. Para executar, use
 `.venv/bin/python -m unittest discover -s tests`.
 Os perfis UART2 e USB compilaram para ESP32 Dev Module. A inferência
-com pesos reais de SSD e YOLO foi verificada em processo separado, usando uma
-imagem sintética sem alvo. O modo de imagem estática também foi exercitado.
+com pesos reais de SSD e YOLO ONNX foi verificada em processo separado,
+usando uma imagem sintética sem alvo. O modo de imagem estática também foi exercitado.
 Os testes cobrem parâmetros personalizados do JSON, independência do diretório
 de execução, descarte de resultados antigos, propriedade única da UART,
 reconexão, reinício de inferência travada e continuidade do vídeo em falhas.

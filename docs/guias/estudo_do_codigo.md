@@ -405,7 +405,8 @@ a maior caixa conforme a chave de desempate. Nas atualizações seguintes, tenta
 associar uma caixa ao alvo anterior.
 
 Se não encontrar associação, inicia `loss_started_at` na primeira perda e mantém
-o último movimento por `COMMAND_HOLD_MS` milissegundos, atualmente 1000.
+o último movimento por `navigation.target_hold_ms` milissegundos, configurado
+em `config.json` (1800 por padrão).
 O instante é medido com `time.monotonic()`. Ausências consecutivas não reiniciam
 o prazo; reencontrar o alvo zera a contagem para uma perda futura. Sem movimento anterior ou
 com o prazo vencido, devolve `s`. Durante uma perda breve, a referência continua
@@ -800,7 +801,7 @@ sequenceDiagram
     E-->>P: CMD_OK:s
     P->>E: d + LF
     E-->>P: CMD_OK:d
-    Note over P: Decisão permanece d e passa pelo menos 1 segundo
+    Note over P: Decisão permanece d pelo prazo configurado
     P->>E: h + LF
     E-->>P: HB_OK
     P->>E: w + LF
@@ -1156,9 +1157,9 @@ a implementação do detector está no outro módulo desse pacote.
 ### `requirements.txt`
 
 [requirements.txt](../../requirements.txt) é o único arquivo de dependências
-Python: reúne OpenCV, NumPy, pyserial, Ultralytics e PlatformIO Core. PyTorch
-e torchvision são resolvidos como dependências do Ultralytics. Instale a partir
-da raiz com `python -m pip install -r requirements.txt` no ambiente virtual.
+Python: reúne OpenCV, NumPy, pyserial e PlatformIO Core. O YOLO ONNX é
+executado pelo OpenCV em CPU, sem PyTorch, Ultralytics ou CUDA.
+Instale a partir da raiz com `python -m pip install -r requirements.txt` no ambiente virtual.
 Os módulos da biblioteca padrão acompanham o interpretador.
 
 O `.venv/` reúne o interpretador e os pacotes instalados, incluindo o comando

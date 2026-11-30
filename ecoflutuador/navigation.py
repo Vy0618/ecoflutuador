@@ -8,7 +8,7 @@ from .regions import match_target, regions_for_frame, target_order, valid_target
 
 COMMANDS = {"esquerda": "d", "baixo": "s", "meio": "w", "direita": "a"}
 # Milissegundos desde a primeira perda do alvo; 0 desativa a permanencia.
-COMMAND_HOLD_MS = 1000
+COMMAND_HOLD_MS = 1800
 
 
 @dataclass(frozen=True)
@@ -24,13 +24,14 @@ class NavigationResult:
 class Navigation:
     def __init__(self, bottom_zone_ratio=0.8, horizontal_hysteresis_ratio=.03,
                  target_max_distance_px=90, target_min_iou=.1, target_missing_frames=3,
-                 allowed_classes=("bottle",)):
+                 allowed_classes=("bottle",), target_hold_ms=None):
         self.allowed_classes = set(allowed_classes)
         self.bottom_zone_ratio = bottom_zone_ratio
         self.horizontal_hysteresis_ratio = horizontal_hysteresis_ratio
         self.target_max_distance_px = target_max_distance_px
         self.target_min_iou = target_min_iou
         self.target_missing_frames = target_missing_frames
+        self.target_hold_ms = COMMAND_HOLD_MS if target_hold_ms is None else target_hold_ms
         self.previous_command = None
         self.target = None
         self.missing_frames = 0
@@ -82,7 +83,7 @@ class Navigation:
                 if self.previous_command in ("a", "w", "d"):
                     if self.loss_started_at is None:
                         self.loss_started_at = time.monotonic()
-                    if (time.monotonic() - self.loss_started_at) * 1000 < COMMAND_HOLD_MS:
+                    if (time.monotonic() - self.loss_started_at) * 1000 < self.target_hold_ms:
                         return self._result(self.horizontal_region, self.previous_command, None,
                                             "alvo_temporariamente_perdido")
                 if self.missing_frames >= self.target_missing_frames:

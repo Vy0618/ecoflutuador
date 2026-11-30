@@ -9,7 +9,7 @@ def create_detector(config):
     if backend == "yolo":
         from models.yolo_ecoflutuador import YoloDetector
         return YoloDetector(
-            model_path=model["model_path"],
+            model_path=model["model_path"], labels_path=model["labels_path"],
             confidence_threshold=model["confidence_threshold"],
             image_size=model["image_size"], device=model.get("device", "cpu"),
             allowed_classes=model["detection_types"],

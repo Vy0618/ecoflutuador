@@ -1,9 +1,8 @@
-# Dependencias unificadas: reconhecimento SSD/YOLO, serial e firmware.
-opencv-python>=4.8,<5
+# Dependencias de execucao na Raspberry Pi e no computador.
+# SSD e YOLO (ONNX) usam OpenCV em CPU; nao exigem PyTorch, CUDA ou Ultralytics.
+opencv-python>=4.14,<5
 numpy>=1.24,<3
 pyserial>=3.5,<4
-ultralytics==8.4.192
 platformio>=6.1.19,<7
 
-# PyTorch e torchvision sao instalados como dependencias do Ultralytics.
-# Bibliotecas Arduino/ESP32 continuam declaradas em firmware/ControleESP32/platformio.ini.
+# Bibliotecas Arduino/ESP32 permanecem em firmware/ControleESP32/platformio.ini.

@@ -30,20 +30,22 @@
     "horizontal_hysteresis_ratio": 0.03,
     "target_max_distance_px": 90,
     "target_min_iou": 0.1,
-    "target_missing_frames": 3
+    "target_missing_frames": 3,
+    "target_hold_ms": 1800
   },
   "detector": "ssd_mobilenet",
   "yolo": {
-    "model_path": "models/yolo_ecoflutuador/models/best (1).pt",
+    "model_path": "models/yolo_ecoflutuador/models/best (1).onnx",
     "confidence_threshold": 0.45,
     "image_size": 320,
     "device": "cpu",
     "detection_types": [
       "bottle"
-    ]
+    ],
+    "labels_path": "models/yolo_ecoflutuador/models/classes.txt"
   },
   "runtime": {
-    "result_max_age_s": 1.5,
+    "result_max_age_s": 2.5,
     "control_interval_s": 0.05,
     "inference_timeout_s": 10.0,
     "model_start_timeout_s": 60.0,

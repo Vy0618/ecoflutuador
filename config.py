@@ -17,15 +17,15 @@ def load_config(path=CONFIG_FILE, detector=None):
     config["detector"] = backend
     model = config[backend]
     processing = config["image_processing"]
-    model_files = ("model_path", "config_path", "labels_path") if backend == "ssd_mobilenet" else ("model_path",)
+    model_files = ("model_path", "config_path", "labels_path") if backend == "ssd_mobilenet" else ("model_path", "labels_path")
     for key in model_files:
         model[key] = str((path.parent / model[key]).resolve())
         if not Path(model[key]).is_file():
             raise FileNotFoundError(f"Arquivo do detector ausente: {model[key]}")
     if backend == "yolo":
         device = model.get("device", "cpu")
-        if not isinstance(device, str) or not device.strip():
-            raise ValueError("yolo.device deve ser uma string nao vazia")
+        if device != "cpu":
+            raise ValueError("yolo.device deve ser cpu para execucao ONNX")
     model_dimensions = ("input_width", "input_height") if backend == "ssd_mobilenet" else ("image_size",)
     for section, keys in ((camera, ("width", "height", "fps")),
                           (model, model_dimensions),
@@ -65,11 +65,14 @@ def load_config(path=CONFIG_FILE, detector=None):
     missing = navigation.setdefault("target_missing_frames", 3)
     if type(missing) is not int or missing < 1:
         raise ValueError("navigation.target_missing_frames deve ser um inteiro positivo")
+    hold = navigation.setdefault("target_hold_ms", 1800)
+    if type(hold) not in (int, float) or not math.isfinite(hold) or hold < 0:
+        raise ValueError("navigation.target_hold_ms deve ser nao negativo e finito")
     runtime = config.setdefault("runtime", {})
     if not isinstance(runtime, dict):
         raise ValueError("runtime deve ser um objeto")
     for key, default in (
-        ("result_max_age_s", 1.5), ("control_interval_s", .05),
+        ("result_max_age_s", 2.5), ("control_interval_s", .05),
         ("inference_timeout_s", 10.0), ("model_start_timeout_s", 60.0),
         ("retry_initial_s", 1.0), ("retry_max_s", 30.0), ("camera_timeout_s", 5.0),
     ):

@@ -3,7 +3,7 @@ from threading import Event, Lock, Thread
 import time
 
 from .esp32_link import Esp32Link
-from .navigation import Navigation, COMMAND_HOLD_MS, record_navigation
+from .navigation import Navigation, record_navigation
 
 
 class AutonomousControl:
@@ -21,6 +21,8 @@ class AutonomousControl:
         self.lock = Lock()
         self.pending = None
         self.view = ("iniciando", self.result, [])
+        self.recognition_epoch = 0
+        self.recognition_enabled = not bool(port)
         self.stopped = Event()
         self.thread = None
         self.link = None
@@ -46,11 +48,16 @@ class AutonomousControl:
         with self.lock:
             return self.view
 
+    def recognition_state(self):
+        with self.lock:
+            return self.recognition_enabled, self.recognition_epoch, self.valid_after
+
     def _state(self, state):
         if state != self.state:
             self.state = state
             self.log.record(evento="estado_controle", estado=state, comando=self.result.command)
         with self.lock:
+            self.recognition_enabled = not self.port or bool(self.link and self.link.iniciar)
             self.view = (state, self.result, self.detections)
 
     def _reset(self, now):
@@ -60,6 +67,8 @@ class AutonomousControl:
         self.valid_after = now
         self.valid_until = 0.0
         with self.lock:
+            self.recognition_epoch += 1
+            self.recognition_enabled = False if self.port else True
             self.pending = None
 
     def _disconnect(self, error):
@@ -118,7 +127,7 @@ class AutonomousControl:
                 # Perda de alvo nao renova indefinidamente a ultima decisao de movimento.
                 if self.result.state == "alvo_temporariamente_perdido":
                     self.valid_until = min(self.valid_until,
-                                           self.navigation.loss_started_at + COMMAND_HOLD_MS / 1000)
+                                           self.navigation.loss_started_at + self.navigation.target_hold_ms / 1000)
                 record_navigation(self.log, self.result, packet.detections,
                                   mode="serial" if self.port else "terminal")
                 self.log.record(evento="latencia_deteccao", sequencia=packet.sequence,

@@ -10,7 +10,6 @@ from config import load_config
 from ecoflutuador.control import AutonomousControl
 from ecoflutuador.detection.types import Detection
 from ecoflutuador.inference import InferenceResult
-from ecoflutuador.navigation import COMMAND_HOLD_MS
 from test_esp32_link import FakeSerial
 
 
@@ -70,7 +69,7 @@ class ControlTests(unittest.TestCase):
 
     def test_stale_result_and_out_of_order_result_never_authorize_movement(self):
         self.now = 10
-        self.deliver(captured=8)
+        self.deliver(captured=7)
         self.assertEqual(self.device.command, "s")
         self.deliver()
         accepted = self.control.last_capture
@@ -81,10 +80,64 @@ class ControlTests(unittest.TestCase):
     def test_missing_target_stops_at_hold_deadline_between_results(self):
         self.deliver()
         self.deliver(detections=[])
-        deadline = self.control.navigation.loss_started_at + COMMAND_HOLD_MS / 1000
+        deadline = self.control.navigation.loss_started_at + self.control.navigation.target_hold_ms / 1000
         self.now = deadline + .001
         self.control.step()
         self.assertEqual(self.device.command, "s")
+
+    def test_configured_permanence_holds_and_reacquires_target_on_motors(self):
+        self.control.link.close()
+        self.config["navigation"]["target_hold_ms"] = 400
+        self.device = FakeSerial()
+        self.serial.return_value = self.device
+        self.control = AutonomousControl(self.config, self.log, "test", clock=lambda: self.now)
+        self.control.step()
+        self.deliver()
+        self.assertEqual(self.device.command, "d")
+        self.deliver(detections=[])
+        self.assertEqual(self.device.command, "d")
+        self.assertEqual(self.control.snapshot()[0], "alvo_temporariamente_perdido")
+        self.assertEqual(self.control.navigation.target_hold_ms, 400)
+        self.deliver(x=85)
+        self.assertEqual(self.device.command, "d")
+        self.assertEqual(self.control.navigation.missing_frames, 0)
+        self.deliver(detections=[])
+        deadline = self.control.navigation.loss_started_at + .4
+        self.now = deadline + .001
+        self.control.step()
+        self.assertEqual(self.device.command, "s")
+
+    def test_one_second_detection_gap_keeps_motors_and_target(self):
+        self.deliver()
+        self.deliver(detections=[])
+        self.now += 1.05
+        self.control.step()
+        self.assertEqual(self.device.command, "d")
+        self.deliver(x=85)
+        self.assertEqual(self.device.command, "d")
+        self.assertEqual(self.control.navigation.missing_frames, 0)
+
+    def test_sensor_activation_changes_recognition_epoch_once(self):
+        self.control.link.close()
+        self.device = FakeSerial(iniciar=False)
+        self.serial.return_value = self.device
+        self.control = AutonomousControl(self.config, self.log, "test", clock=lambda: self.now)
+        self.control.step()
+        enabled, epoch, _ = self.control.recognition_state()
+        self.assertFalse(enabled)
+        self.device.iniciar = True
+        self.device.replies.append(b"INICIAR:1\n")
+        self.control.step()
+        self.assertTrue(self.control.recognition_state()[0])
+        self.assertEqual(self.control.recognition_state()[1], epoch + 1)
+        self.device.replies.append(b"INICIAR:1\n")
+        self.control.step()
+        self.assertEqual(self.control.recognition_state()[1], epoch + 1)
+        self.device.iniciar = False
+        self.device.replies.append(b"INICIAR:0\n")
+        self.control.step()
+        self.assertFalse(self.control.recognition_state()[0])
+        self.assertEqual(self.control.recognition_state()[1], epoch + 2)
 
     def test_timeout_reconnects_automatically_but_requires_post_connection_capture(self):
         self.deliver()
@@ -149,7 +202,7 @@ class ControlTests(unittest.TestCase):
         def delayed_read(size=-1):
             reply = original_read(size)
             if reply == b"CMD_OK:d\n":
-                self.now += 2
+                self.now += 3
             return reply
         self.device.readline = delayed_read
         self.deliver()

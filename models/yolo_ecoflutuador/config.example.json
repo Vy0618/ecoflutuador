@@ -1,9 +1,13 @@
 {
   "detector": {
+    "model_path": "models/yolo_ecoflutuador/models/best (1).onnx",
+    "labels_path": "models/yolo_ecoflutuador/models/classes.txt",
     "confidence_threshold": 0.45,
     "image_size": 320,
     "device": "cpu",
-    "allowed_classes": ["bottle"]
+    "allowed_classes": [
+      "bottle"
+    ]
   },
   "detection_interval_ms": 300
 }
