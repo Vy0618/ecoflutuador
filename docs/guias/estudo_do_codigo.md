@@ -1153,20 +1153,17 @@ a implementação do detector está no outro módulo desse pacote.
 
 ## 17. Dependências e arquivos de organização
 
-### `requirements.txt` e `requirements-lock.txt`
+### `requirements.txt`
 
-[requirements.txt](../../requirements.txt) lista OpenCV, NumPy e pyserial com
-intervalos de versões. O pip usa esse arquivo para instalar as dependências.
-Os módulos da biblioteca padrão do Python já acompanham o interpretador.
+[requirements.txt](../../requirements.txt) é o único arquivo de dependências
+Python: reúne OpenCV, NumPy, pyserial, Ultralytics e PlatformIO Core. PyTorch
+e torchvision são resolvidos como dependências do Ultralytics. Instale a partir
+da raiz com `python -m pip install -r requirements.txt` no ambiente virtual.
+Os módulos da biblioteca padrão acompanham o interpretador.
 
-[requirements-lock.txt](../../requirements-lock.txt) registra as versões exatas
-do ambiente local. A lista descreve a preparação do ambiente; sua presença não
-faz o programa instalar pacotes automaticamente quando você executa Python.
-
-O `.venv/` reúne um interpretador e os pacotes instalados para o projeto. O
-PlatformIO tem seu próprio ambiente de ferramentas. O atalho local
-`.venv/bin/pio` aponta para o PlatformIO atualizado; ele não muda o protocolo
-serial nem o código que roda na ESP32.
+O `.venv/` reúne o interpretador e os pacotes instalados, incluindo o comando
+`pio`. As bibliotecas Arduino/ESP32 são declaradas em `platformio.ini` e
+instaladas pelo PlatformIO durante a preparação da compilação.
 
 ### `.gitignore` e `.gitattributes`
 

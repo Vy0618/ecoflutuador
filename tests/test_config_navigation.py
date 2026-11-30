@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -24,6 +25,19 @@ class NavigationConfigTests(unittest.TestCase):
             path = Path(folder) / "config.json"
             path.write_text(json.dumps(profile))
             return load_config(path)
+
+    def test_runtime_defaults_and_invalid_deadlines(self):
+        self.assertEqual(self.load_profile(None)["runtime"]["result_max_age_s"], 1.5)
+        profile = json.loads((ROOT / "config.json").read_text())
+        for key, value in (("result_max_age_s", 3), ("control_interval_s", .3),
+                           ("inference_timeout_s", 0), ("model_start_timeout_s", float("inf")),
+                           ("retry_initial_s", 31), ("retry_max_s", -1),
+                           ("camera_timeout_s", True)):
+            broken = json.loads(json.dumps(profile))
+            broken["runtime"][key] = value
+            with self.subTest(key=key), patch.object(Path, "read_text", return_value=json.dumps(broken)):
+                with self.assertRaises(ValueError):
+                    load_config(ROOT / "config.json")
 
     def test_old_config_receives_tracking_defaults(self):
         config = self.load_profile(None)

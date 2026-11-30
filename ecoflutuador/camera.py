@@ -46,6 +46,8 @@ class LatestFrameCamera:
         self.condition = Condition()
         self.stopped = Event()
         self.frame = None
+        self.captured_at = None
+        self.sequence = 0
         self.fresh_frame = False
         self.error = None
         self.thread = Thread(target=self._capture, name="camera", daemon=True)
@@ -59,12 +61,25 @@ class LatestFrameCamera:
                     raise RuntimeError("Não foi possível ler um frame da câmera.")
                 with self.condition:
                     self.frame = frame
+                    self.captured_at = time.monotonic()
+                    self.sequence += 1
                     self.fresh_frame = True
                     self.condition.notify_all()
         except Exception as error:
             with self.condition:
                 self.error = error
                 self.condition.notify_all()
+
+    def latest(self):
+        """Snapshot nao bloqueante: (sequencia, instante da captura, imagem)."""
+        with self.condition:
+            if self.error is not None:
+                raise RuntimeError("Falha na captura da camera.") from self.error
+            if self.stopped.is_set():
+                raise RuntimeError("Camera encerrada")
+            if self.frame is None:
+                return None
+            return self.sequence, self.captured_at, self.frame
 
     def read(self):
         """Entrega o frame mais recente; o consumidor deve tratá-lo como somente leitura."""

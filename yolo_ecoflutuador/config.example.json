@@ -1,0 +1,9 @@
+{
+  "detector": {
+    "confidence_threshold": 0.45,
+    "image_size": 320,
+    "device": "cpu",
+    "allowed_classes": ["bottle"]
+  },
+  "detection_interval_ms": 300
+}

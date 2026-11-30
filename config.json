@@ -13,7 +13,8 @@
     "input_width": 320,
     "input_height": 320,
     "detection_types": [
-      "bottle", "cell phone"
+      "bottle",
+      "cell phone"
     ]
   },
   "detection_interval_ms": 300,
@@ -30,5 +31,24 @@
     "target_max_distance_px": 90,
     "target_min_iou": 0.1,
     "target_missing_frames": 3
+  },
+  "detector": "ssd_mobilenet",
+  "yolo": {
+    "model_path": "yolo_ecoflutuador/models/best (1).pt",
+    "confidence_threshold": 0.45,
+    "image_size": 320,
+    "device": "cpu",
+    "detection_types": [
+      "bottle"
+    ]
+  },
+  "runtime": {
+    "result_max_age_s": 1.5,
+    "control_interval_s": 0.05,
+    "inference_timeout_s": 10.0,
+    "model_start_timeout_s": 60.0,
+    "retry_initial_s": 1.0,
+    "retry_max_s": 30.0,
+    "camera_timeout_s": 5.0
   }
 }

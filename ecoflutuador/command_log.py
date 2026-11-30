@@ -6,6 +6,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import sys
 from zoneinfo import ZoneInfo
+from threading import RLock
 
 
 CONSOLE_FIELDS = ("regiao", "objeto", "garrafas_detectadas", "comando")
@@ -21,8 +22,13 @@ class CommandLog:
         self.logger.addHandler(self.file)
         self.console = sys.stdout
         self.sequence = 0
+        self.lock = RLock()
 
     def record(self, **fields):
+        with self.lock:
+            return self._record(**fields)
+
+    def _record(self, **fields):
         self.sequence += 1
         now = datetime.now(timezone.utc)
         payload = {"timestamp": now.isoformat(),

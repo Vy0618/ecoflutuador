@@ -9,7 +9,8 @@ class Esp32Link:
     HEARTBEAT_INTERVAL = 1.0
     MAX_REPLY_BYTES = 128
 
-    def __init__(self, port, output="oled", ultrasonic=None):
+    def __init__(self, port, output="oled", ultrasonic=None, observer=None):
+        self.observer = observer
         if output not in ("oled", "motors"):
             raise ValueError("output deve ser oled ou motors")
         if ultrasonic is None:
@@ -31,13 +32,13 @@ class Esp32Link:
         self.activation_changed = False
         self.reply_buffer = b""
         try:
-            if self.connection.write(b"?\n") != 2:
+            if self._write(b"?\n") != 2:
                 raise OSError("Nao foi possivel consultar o ESP32")
             self._wait_for("CONFIG_REQUIRED", self.READY_TIMEOUT)
             self.send("s")
             configuration = f"{'OLED' if output == 'oled' else 'MOTORES'}:{int(ultrasonic)}"
             message = f"CONFIG:{configuration}\n".encode("ascii")
-            if self.connection.write(message) != len(message):
+            if self._write(message) != len(message):
                 raise OSError("Envio incompleto da configuracao ao ESP32")
             self._wait_for(f"CONFIG_OK:{configuration}", self.ACK_TIMEOUT)
             self._wait_for("READY", self.READY_TIMEOUT)
@@ -48,14 +49,30 @@ class Esp32Link:
             self.connection.close()
             raise
 
+    def _record(self, **fields):
+        if self.observer:
+            self.observer(**fields)
+
+    def _write(self, message):
+        count = self.connection.write(message)
+        self._record(evento="serial_tx", mensagem=message.decode("ascii", errors="replace").strip(),
+                     bytes_enviados=count)
+        return count
+
     def _wait_for(self, expected, timeout):
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline or (expected is None and self.connection.in_waiting):
+        started = time.monotonic()
+        deadline = started + timeout
+        reads = 0
+        while (time.monotonic() < deadline if expected is not None
+               else self.connection.in_waiting and reads < 32):
+            reads += 1
             self.reply_buffer += self.connection.readline(self.MAX_REPLY_BYTES - len(self.reply_buffer))
             if not self.reply_buffer.endswith(b"\n"):
                 if len(self.reply_buffer) >= self.MAX_REPLY_BYTES:
                     raise RuntimeError("Resposta serial sem nova linha em 128 bytes")
                 continue
+            self._record(evento="serial_rx", mensagem=self.reply_buffer.decode("ascii", errors="replace").strip(),
+                         bytes_hex=self.reply_buffer.hex())
             reply = self.reply_buffer.decode("ascii", errors="replace").strip()
             self.reply_buffer = b""
             if reply in ("INICIAR:0", "INICIAR:1"):
@@ -73,6 +90,8 @@ class Esp32Link:
                 self.heartbeat_supported = True
                 continue
             if reply == expected:
+                self._record(evento="serial_confirmacao", esperado=expected,
+                             espera_ms=(time.monotonic() - started) * 1000)
                 return True
             if reply.startswith("CONFIG_OK:"):
                 raise RuntimeError(f"ESP32 confirmou outra configuracao: {reply}")
@@ -97,23 +116,25 @@ class Esp32Link:
 
     def _emergency_stop(self):
         try:
-            self.connection.write(b"s\n")
+            self._write(b"s\n")
         except Exception:
             pass  # O watchdog do firmware cobre a perda completa da serial.
 
-    def send(self, command, force=False):
+    def send(self, command, force=False, valid_until=None):
         if command not in ("a", "w", "d", "s"):
             raise ValueError("Comando serial deve ser a, w, d ou s")
         if self.failed and command != "s":
             raise RuntimeError("Comunicacao interrompida; reinicie o reconhecimento")
         self.poll()
+        if command != "s" and valid_until is not None and time.monotonic() >= valid_until:
+            command, force = "s", True
         if command != "s" and (not self.iniciar or self.activation_changed):
             return False
         unchanged = command == self.last_command and not force
         if unchanged and time.monotonic() - self.last_sent_at < self.HEARTBEAT_INTERVAL:
             return False
-        # Renovado apenas por decisoes recentes, sem thread que mantenha movimento
-        # caso a camera ou a inferencia parem de responder.
+        # O controlador independente so renova decisoes dentro de valid_until;
+        # heartbeat nao estende a validade da imagem que autorizou o movimento.
         heartbeat = unchanged and self.heartbeat_supported
         if unchanged and command == "s" and not heartbeat:
             return False
@@ -121,7 +142,7 @@ class Esp32Link:
         expected = "HB_OK" if heartbeat else f"CMD_OK:{command}"
         message = (wire_command + "\n").encode("ascii")
         try:
-            if self.connection.write(message) != len(message):
+            if self._write(message) != len(message):
                 raise OSError("Envio incompleto ao ESP32")
             if self._wait_for(expected, self.ACK_TIMEOUT) is False:
                 self.last_command = "s"

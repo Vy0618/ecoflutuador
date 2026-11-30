@@ -1,3 +1,9 @@
+# Dependencias unificadas: reconhecimento SSD/YOLO, serial e firmware.
 opencv-python>=4.8,<5
 numpy>=1.24,<3
 pyserial>=3.5,<4
+ultralytics==8.4.192
+platformio>=6.1.19,<7
+
+# PyTorch e torchvision sao instalados como dependencias do Ultralytics.
+# Bibliotecas Arduino/ESP32 continuam declaradas em firmware/ControleESP32/platformio.ini.

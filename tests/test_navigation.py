@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ecoflutuador.command_log import CommandLog
 from ecoflutuador.detection.types import Detection
-from ecoflutuador.navigation import Navigation, record_navigation
+from ecoflutuador.navigation import Navigation, record_navigation, COMMAND_HOLD_MS
 
 
 def bottle(x, y, size=20):
@@ -81,7 +81,7 @@ class NavigationTests(unittest.TestCase):
         self.assertFalse(navigation.update([bottle(90, 100)], 640, 480).changed)
         result = navigation.update([], 640, 480)
         self.assertEqual((result.region, result.command, result.changed), ("esquerda", "d", False))
-        self.clock.return_value = .4
+        self.clock.return_value = COMMAND_HOLD_MS / 1000 + .001
         result = navigation.update([], 640, 480)
         self.assertEqual((result.region, result.command, result.changed), (None, "s", True))
         self.assertFalse(navigation.stop().changed)
@@ -144,7 +144,7 @@ class NavigationTests(unittest.TestCase):
             result = navigation.update([other], 640, 480)
             self.assertEqual(result.command, "d")
             self.assertIsNone(result.selected)
-        self.clock.return_value = .701
+        self.clock.return_value = .3 + COMMAND_HOLD_MS / 1000 + .001
         self.assertEqual(navigation.update([other], 640, 480).command, "s")
         result = navigation.update([other], 640, 480)
         self.assertIs(result.selected, other)
@@ -205,7 +205,7 @@ class NavigationTests(unittest.TestCase):
         navigation.update([bottle(80, 100)], 640, 480)
         result = navigation.update([bottle(550, 100)], 640, 480)
         self.assertEqual((result.command, result.selected), ("d", None))
-        self.clock.return_value = .4
+        self.clock.return_value = COMMAND_HOLD_MS / 1000 + .001
         self.assertEqual(navigation.update([bottle(550, 100)], 640, 480).command, "s")
 
     def test_hold_keeps_each_command_until_deadline_despite_many_missing_frames(self):
@@ -222,7 +222,7 @@ class NavigationTests(unittest.TestCase):
                     self.assertFalse(result.changed)
                     self.assertIsNone(result.selected)
                     self.assertEqual(navigation.loss_started_at, .8)
-                self.clock.return_value = 1.201
+                self.clock.return_value = .8 + COMMAND_HOLD_MS / 1000 + .001
                 result = navigation.update([], 640, 480)
                 self.assertEqual(result.command, "s")
                 self.assertTrue(result.changed)
@@ -240,7 +240,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(navigation.update([], 640, 480).command, "d")
         self.clock.return_value = 1.1
         self.assertEqual(navigation.update([], 640, 480).command, "d")
-        self.clock.return_value = 1.201
+        self.clock.return_value = .8 + COMMAND_HOLD_MS / 1000 + .001
         self.assertEqual(navigation.update([], 640, 480).command, "s")
 
     def test_hold_never_delays_bottom_or_explicit_stop(self):

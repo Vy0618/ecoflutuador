@@ -54,6 +54,24 @@ class CameraFpsTests(unittest.TestCase):
                 camera.close()
         self.assertGreater(durations[0], durations[1] * 2)
 
+    def test_latest_is_nonblocking_and_preserves_frame_capture_time(self):
+        with patch("ecoflutuador.camera.Thread"):
+            camera = LatestFrameCamera(Mock())
+        try:
+            self.assertIsNone(camera.latest())
+            frame = np.zeros((2, 2, 3))
+            camera.frame, camera.sequence, camera.captured_at = frame, 5, 123.0
+            first = camera.latest()
+            second = camera.latest()
+            self.assertEqual(first[:2], (5, 123.0))
+            self.assertEqual(second[:2], first[:2])
+            self.assertIs(first[2], frame)
+            camera.error = OSError("captura interrompida")
+            with self.assertRaises(RuntimeError):
+                camera.latest()
+        finally:
+            camera.close()
+
     def test_rejects_invalid_limits(self):
         for fps in (0, -1, float("nan"), float("inf")):
             with self.subTest(fps=fps), self.assertRaises(ValueError):

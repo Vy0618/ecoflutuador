@@ -1,40 +1,22 @@
 #!/usr/bin/env python3
-"""Reconhecimento de objetos e navegacao do EcoFlutuador com SSD MobileNet V3."""
+"""Reconhecimento de objetos e navegacao do EcoFlutuador com SSD MobileNet V3 ou YOLO."""
 import argparse
 import math
 import os
 from pathlib import Path
 import sys
-import time
 
 import cv2
 
-from ecoflutuador.camera import LatestFrameCamera, WebcamConfig
 from config import CONFIG_FILE, load_config
-from ecoflutuador.detection.ssd_mobilenet_detector import SsdMobileNetDetector
-from ecoflutuador.image_processing import prepare_frame, restore_coordinates
+from ecoflutuador.detection.factory import create_detector, detect_frame
+from ecoflutuador.runtime import run_live
 from ecoflutuador.regions import regions_for_frame
 from ecoflutuador.command_log import CommandLog
-from ecoflutuador.navigation import COMMANDS, COMMAND_HOLD_MS, Navigation, record_navigation
-from ecoflutuador.esp32_link import Esp32Link
+from ecoflutuador.navigation import COMMANDS, Navigation, record_navigation
 
 
-WINDOW = "EcoFlutuador - SSD MobileNet V3"
-
-
-def create_detector(config):
-    model = config["ssd_mobilenet"]
-    return SsdMobileNetDetector(
-        model_path=model["model_path"], config_path=model["config_path"],
-        labels_path=model["labels_path"], confidence_threshold=model["confidence_threshold"],
-        input_width=model["input_width"], input_height=model["input_height"],
-        allowed_classes=model["detection_types"],
-    )
-
-
-def detect_frame(detector, frame, config):
-    processed = prepare_frame(frame, config["image_processing"])
-    return restore_coordinates(detector.detect(processed), processed.shape, frame.shape)
+WINDOW = "EcoFlutuador - Reconhecimento"
 
 
 def annotate(frame, detections, bottom_zone_ratio=0.8, navigation=None):
@@ -85,7 +67,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-c", "--config", type=Path, default=CONFIG_FILE)
     parser.add_argument("--camera-index", type=int)
-    parser.add_argument("--serial-port", help="Porta do ESP32, por exemplo /dev/ttyUSB0")
+    parser.add_argument("--detector", choices=("ssd_mobilenet", "yolo"),
+                        help="Modelo de deteccao; substitui a escolha do config.json")
+    parser.add_argument("--serial-port", help="UART da Raspberry para o ESP32, por exemplo /dev/ttyAMA0")
     parser.add_argument("--output", help="Saida ESP32: oled (padrao) ou motors; com --image, aceita o caminho de saida antigo")
     sensor = parser.add_mutually_exclusive_group()
     sensor.add_argument("--ultrasonic", dest="ultrasonic", action="store_true", default=None,
@@ -124,22 +108,24 @@ def main():
         parser.error("--duration deve ser positivo e finito")
     if args.camera_index is not None and args.camera_index < 0:
         parser.error("--camera-index deve ser nao negativo")
-    camera = None
     window_created = False
     log = None
     navigation = None
-    motor_link = None
     exit_code = 0
     mode = "serial" if args.serial_port else "terminal"
     try:
-        config = load_config(args.config)
-        detector = create_detector(config)
+        config = load_config(args.config, detector=args.detector) if args.detector else load_config(args.config)
+        if args.camera_index is not None:
+            config["camera"]["device_index"] = args.camera_index
         bottom_zone_ratio = config["display"]["bottom_zone_ratio"]
         navigation_settings = {**config["navigation"], "bottom_zone_ratio": bottom_zone_ratio,
-                               "allowed_classes": config["ssd_mobilenet"]["detection_types"]}
+                               "allowed_classes": config[config["detector"]]["detection_types"]}
         navigation = Navigation(**navigation_settings)
         log = CommandLog(args.log_file)
+        log.record(evento="configuracao", arquivo=str(args.config.resolve()),
+                   detector=config["detector"], parametros=config)
         if args.image:
+            detector = create_detector(config)
             frame = cv2.imread(str(args.image))
             if frame is None:
                 raise ValueError(f"Nao foi possivel ler {args.image}")
@@ -163,73 +149,7 @@ def main():
             cv2.resizeWindow(WINDOW, config["camera"]["width"], config["camera"]["height"])
             cv2.moveWindow(WINDOW, 40, 40)
             cv2.waitKey(1)
-        if args.camera_index is not None:
-            config["camera"]["device_index"] = args.camera_index
-        camera_settings = WebcamConfig(**config["camera"])
-        device = camera_settings.open_camera()
-        camera = LatestFrameCamera(device, target_fps=camera_settings.fps)
-        if args.serial_port:
-            motor_link = Esp32Link(args.serial_port, output=args.output or "oled", ultrasonic=args.ultrasonic)
-            log.record(evento="serial", porta=args.serial_port, baud=Esp32Link.BAUD,
-                       iniciar=motor_link.iniciar, saida=motor_link.output,
-                       ultrassonico=motor_link.ultrasonic, modo=mode)
-        log.record(evento="camera", configuracao=str(args.config.resolve()),
-                   fps_configurado=camera_settings.fps,
-                   fps_reportado_camera=device.get(cv2.CAP_PROP_FPS),
-                   intervalo_inferencia_ms=config["detection_interval_ms"],
-                   video_habilitado=show, modo=mode)
-        interval = config["detection_interval_ms"] / 1000
-        start = time.monotonic()
-        next_detection = 0
-        detections = []
-        last_shape = None
-        result = None
-        while args.duration is None or time.monotonic() - start < args.duration:
-            frame = camera.read()
-            now = time.monotonic()
-            if motor_link:
-                motor_link.poll()
-                if motor_link.activation_changed:
-                    navigation = Navigation(**navigation_settings)
-                    detections = []
-                    result = navigation.stop()
-                    next_detection = 0
-                    last_shape = None
-                    log.record(evento="ultrassonico", iniciar=motor_link.iniciar, comando="s", modo=mode)
-                    motor_link.activation_changed = False
-                if not motor_link.iniciar:
-                    detections = []
-                    result = navigation.stop()
-            if (not motor_link or motor_link.iniciar) and (now >= next_detection or frame.shape != last_shape):
-                detections = detect_frame(detector, frame, config)
-                if motor_link:
-                    motor_link.poll()
-                if not motor_link or (motor_link.iniciar and not motor_link.activation_changed):
-                    result = navigation.update(detections, frame.shape[1], frame.shape[0])
-                    if motor_link:
-                        motor_link.send(result.command)
-                        if not motor_link.iniciar or motor_link.activation_changed:
-                            detections = []
-                            result = navigation.stop()
-                    record_navigation(log, result, detections, mode=mode)
-                else:
-                    detections = []
-                    result = navigation.stop()
-                next_detection = now + interval
-                last_shape = frame.shape
-            # Expira entre inferencias, sem esperar a proxima execucao do SSD.
-            if (result is not None and result.state == "alvo_temporariamente_perdido"
-                    and (time.monotonic() - navigation.loss_started_at) * 1000 >= COMMAND_HOLD_MS):
-                result = navigation.stop()
-                if motor_link:
-                    motor_link.send("s")
-                record_navigation(log, result, [], event="permanencia_encerrada", mode=mode)
-            if show:
-                cv2.imshow(WINDOW, annotate(frame, detections, bottom_zone_ratio, result))
-                if cv2.waitKey(1) & 0xFF in (ord("q"), 27):
-                    break
-                if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
-                    break
+        run_live(config, args, log, annotate, WINDOW)
     except KeyboardInterrupt:
         pass
     except Exception as exc:
@@ -239,14 +159,6 @@ def main():
         print(f"Falha no reconhecimento: {exc}", file=sys.stderr)
     finally:
         try:
-            if motor_link:
-                try:
-                    motor_link.close()
-                except Exception as exc:
-                    exit_code = 1
-                    if log:
-                        log.record(evento="erro", mensagem=str(exc), comando="s", modo=mode)
-                    print(f"Falha ao confirmar parada do ESP32: {exc}", file=sys.stderr)
             if log:
                 try:
                     if navigation:
@@ -254,12 +166,8 @@ def main():
                 finally:
                     log.close()
         finally:
-            try:
-                if camera:
-                    camera.close()
-            finally:
-                if window_created:
-                    cv2.destroyAllWindows()
+            if window_created:
+                cv2.destroyAllWindows()
     return exit_code
 
 

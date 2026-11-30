@@ -360,6 +360,31 @@ class Esp32LinkTests(unittest.TestCase):
             self.assertEqual(device.messages[-1], b"s\n")
             link.close()
 
+    def test_expired_decision_is_checked_again_after_poll_before_wire_write(self):
+        device = FakeSerial()
+        with patch("serial.Serial", return_value=device), \
+             patch("ecoflutuador.esp32_link.time.monotonic", return_value=0) as clock:
+            link = Esp32Link("test-port")
+            original_poll = link.poll
+            def slow_poll():
+                original_poll()
+                clock.return_value = 2
+            link.poll = slow_poll
+            link.send("w", valid_until=1)
+            self.assertNotIn(b"w\n", device.messages)
+            self.assertEqual(device.messages[-1], b"s\n")
+            link.close()
+
+    def test_poll_limits_unsolicited_lines_per_cycle(self):
+        device = FakeSerial()
+        with patch("serial.Serial", return_value=device):
+            link = Esp32Link("test-port")
+            device.replies.extend([b"diagnostico\n"] * 100)
+            link.poll()
+            self.assertEqual(len(device.replies), 68)
+            device.replies.clear()
+            link.close()
+
     def test_invalid_command_is_rejected_before_write(self):
         device = FakeSerial()
         with patch("serial.Serial", return_value=device):
