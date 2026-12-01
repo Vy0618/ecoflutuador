@@ -6,6 +6,7 @@ class Esp32Link:
     BAUD = 115200
     READY_TIMEOUT = 8.0
     ACK_TIMEOUT = 1.0
+    COMMAND_ACK_TIMEOUT = 0.1
     HEARTBEAT_INTERVAL = 1.0
     MAX_REPLY_BYTES = 128
 
@@ -28,6 +29,7 @@ class Esp32Link:
         self.last_sent_at = 0.0
         self.heartbeat_supported = False
         self.failed = False
+        self.configured = False
         self.iniciar = False
         self.activation_changed = False
         self.reply_buffer = b""
@@ -44,6 +46,7 @@ class Esp32Link:
             self._wait_for("READY", self.READY_TIMEOUT)
             self.send("s", force=True)
             self.activation_changed = False
+            self.configured = True
         except BaseException:
             self._emergency_stop()
             self.connection.close()
@@ -146,7 +149,23 @@ class Esp32Link:
         try:
             if self._write(message) != len(message):
                 raise OSError("Envio incompleto ao ESP32")
-            if self._wait_for(expected, self.ACK_TIMEOUT) is False:
+            timeout = self.COMMAND_ACK_TIMEOUT if self.configured else self.ACK_TIMEOUT
+            if command != "s" and valid_until is not None:
+                timeout = min(timeout, max(0.0, valid_until - time.monotonic()))
+            try:
+                acknowledged = self._wait_for(expected, timeout)
+            except TimeoutError:
+                if not self.configured:
+                    raise
+                # ACK ausente nao significa que o movimento nao foi executado.
+                # Solicita parada e deixa o proximo ciclo tentar a decisao atual.
+                self.last_command = "s"
+                self.last_sent_at = 0.0
+                self._emergency_stop()
+                self._record(evento="serial_confirmacao_ausente", esperado=expected,
+                             comando="s", espera_maxima_s=timeout)
+                return False
+            if acknowledged is False:
                 self.last_command = "s"
                 self._emergency_stop()
                 return False

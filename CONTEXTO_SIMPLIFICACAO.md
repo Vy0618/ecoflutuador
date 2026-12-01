@@ -37,3 +37,10 @@ Limites: carregamento inicial do modelo consome parte da primeira janela.
 Inferências mais lentas que 200 ms podem provocar pausas entre resultados.
 Ausência de alvo ou de frames não encerra o programa; erros explícitos do modelo,
 da câmera ou da UART continuam sendo apresentados e encerram com parada.
+
+Correção posterior: ACK de movimento ausente não é mais fatal. Esp32Link espera
+até 100 ms (ou validade restante), solicita s, registra serial_confirmacao_ausente
+e retorna ao controle. Configuração inicial continua exigindo confirmação.
+Escrita incompleta e erro explícito da placa continuam fatais. Não há alteração
+de protocolo nem necessidade de novo firmware especificamente para esta correção.
+A causa física da confirmação ausente não foi determinada sem logs/hardware.

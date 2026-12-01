@@ -904,12 +904,18 @@ mensagens enviadas pela ESP32, não comandos manuais para forçar a liberação.
 A configuração é mantida apenas em RAM e reaplicada pelo Python a cada execução.
 Para trocar o modo, encerre o programa e inicie novamente com os argumentos desejados.
 
-O Python espera até oito segundos por `READY` e um segundo por confirmação.
+Na inicialização, o Python espera até oito segundos por `READY` e um segundo
+por confirmação. Durante a operação, espera até 100 ms por confirmação de comando,
+limitados também pela validade da detecção.
 Repete o comando atual a cada 100 ms durante a janela ativa.
 Somente uma nova detecção renova o prazo de 200 ms; depois envia parada. Para este teste, grave o
 firmware atualizado, que informa a liberação contínua ou pelo HC-SR04.
 
-Falhas de comunicação solicitam `s`, encerram o controle e informam o erro.
+Uma confirmação de comando ausente durante a operação solicita `s`, registra
+`serial_confirmacao_ausente` e mantém o reconhecimento ativo. O próximo ciclo
+pode transmitir a decisão ainda válida. Falhas de abertura/escrita da porta,
+erros explícitos da placa e falhas na configuração inicial continuam encerrando
+o controle com solicitação de parada.
 A ausência de detecção não é tratada como falha serial. Quando a serial está
 totalmente indisponível, o watchdog da ESP32 aplica a parada. Comandos inválidos
 também param os motores. No modo manual, sem novas mensagens, a parada ocorre

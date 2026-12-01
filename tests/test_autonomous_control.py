@@ -54,6 +54,26 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.control.snapshot()[0], 'aguardando_sensor')
         self.assertFalse(self.control.recognition_state()[0])
 
+    def test_missing_command_ack_does_not_end_recognition(self):
+        self.activate()
+        self.device.acknowledge = False
+        original_read = self.device.readline
+
+        def read(size=-1):
+            self.now += .02
+            return original_read(size)
+
+        self.device.readline = read
+        self.deliver()
+        self.assertEqual(self.device.command, 's')
+        self.assertIsNone(self.control.shutdown_error)
+        self.assertFalse(self.control.stopped.is_set())
+        self.assertTrue(self.control.recognition_state()[0])
+        self.device.acknowledge = True
+        self.now += .15
+        self.deliver()
+        self.assertEqual(self.device.command, 'd')
+
     def test_empty_window_keeps_recognition_and_program_alive(self):
         self.activate()
         for _ in range(100):

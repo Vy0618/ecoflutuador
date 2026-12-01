@@ -266,22 +266,42 @@ class Esp32LinkTests(unittest.TestCase):
         self.assertEqual(device.messages, [b"?\n", b"s\n"])
         self.assertTrue(device.closed)
 
-    def test_missing_ack_is_reported_and_port_is_closed(self):
+    def test_missing_ack_stops_without_closing_and_next_command_can_recover(self):
         device = FakeSerial()
+        events = []
+        clock = itertools.count(step=.01)
+        with patch("serial.Serial", return_value=device), \
+             patch("ecoflutuador.esp32_link.time.monotonic", side_effect=lambda: next(clock)):
+            link = Esp32Link("test-port", observer=lambda **event: events.append(event))
+            device.acknowledge = False
+            for command in ("w", "a", "s"):
+                self.assertFalse(link.send(command, force=True))
+                self.assertEqual(device.messages[-1], b"s\n")
+                self.assertEqual(device.command, "s")
+                self.assertFalse(link.failed)
+                self.assertFalse(device.closed)
+                self.assertTrue(link.iniciar)
+            self.assertEqual(sum(e['evento'] == 'serial_confirmacao_ausente' for e in events), 3)
+            # Uma confirmacao atrasada nao impede o envio da decisao nova.
+            device.replies.append(b"CMD_OK:w\n")
+            device.acknowledge = True
+            self.assertTrue(link.send("d", force=True))
+            self.assertEqual(device.command, "d")
+            device.acknowledge = False
+            link.close()
+        self.assertTrue(device.closed)
+        self.assertEqual(device.command, "s")
+
+    def test_missing_startup_stop_ack_is_still_fatal(self):
+        device = FakeSerial()
+        device.acknowledge = False
         clock = itertools.count(step=.1)
         with patch("serial.Serial", return_value=device), \
              patch("ecoflutuador.esp32_link.time.monotonic", side_effect=lambda: next(clock)):
-            link = Esp32Link("test-port")
-            device.acknowledge = False
             with self.assertRaises(TimeoutError):
-                link.send("a")
-            self.assertEqual(device.messages[-1], b"s\n")
-            with self.assertRaises(RuntimeError):
-                link.send("w")
-            with self.assertRaises(TimeoutError):
-                link.close()
-        self.assertEqual(device.messages[-1], b"s\n")
+                Esp32Link("test-port")
         self.assertTrue(device.closed)
+        self.assertFalse(any(m in (b"a\n", b"w\n", b"d\n") for m in device.messages))
 
     def test_heartbeat_refreshes_without_repeating_motor_command(self):
         device = FakeSerial()
