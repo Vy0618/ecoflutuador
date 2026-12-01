@@ -590,6 +590,9 @@ Usa os motores para a navegação, com ativação pelo HC-SR04 e janela de
 .venv/bin/python object-ident.py --serial-port /dev/ttyUSB0 --output motors
 ```
 
+Para a Raspberry Pi 5 ligada à ESP32 pelos GPIOs, veja o
+[comando de reconhecimento com motores pela UART](#4-confirmar-a-ligação-e-executar).
+
 #### Motores sem ultrassônico
 
 Executa o reconhecimento e envia os comandos aos motores continuamente,
@@ -908,26 +911,26 @@ também a preparação dos ESCs, use `Esp32Link('/dev/ttyAMA0', output='motors')
 a consulta continua sem solicitar movimento. O programa de reconhecimento
 reaplica o modo escolhido em seus argumentos ao iniciar.
 
-Depois execute com vídeo:
+Para executar o reconhecimento com vídeo, ultrassônicos e motores pela UART da
+Raspberry Pi 5, rode na raiz do projeto:
 
 ```bash
-.venv/bin/python object-ident.py --serial-port /dev/ttyAMA0
+.venv/bin/python object-ident.py --serial-port /dev/ttyAMA0 --output motors
 ```
 
-Ou headless, adequado ao acesso SSH:
+`--output motors` já habilita a ativação por proximidade. Aproxime um objeto a
+menos de 15 cm de qualquer um dos três HC-SR04. Confira se o reconhecimento
+começa e se o sistema para ao completar 30 s.
+
+Para o teste com OLED e sem janela, adequado ao acesso SSH:
 
 ```bash
 .venv/bin/python object-ident.py --serial-port /dev/ttyAMA0 --no-display
 ```
 
 Confira a sequência `d → w → a → s`, a parada ao perder o alvo e o timeout.
-No OLED padrão, não há disparo do sensor nem limite de 30 s. Quando a ativação
-por proximidade estiver habilitada por `--ultrasonic` ou pelo padrão de `motors`,
-aproxime um objeto abaixo de 15 cm de qualquer um dos três HC-SR04 e confira
-`INICIAR:0` e a parada ao completar 30 s. Para testar só a câmera, execute
-sem `--serial-port`.
-Para os motores, acrescente `--output motors` ao comando; para a tela, use
-`--output oled` ou mantenha o padrão. A preparação completa também está no
+No modo OLED padrão, a liberação é contínua. Para testar só a câmera, execute
+sem `--serial-port`. A preparação completa também está no
 [guia físico](docs/TESTE_FISICO_RPI5.md).
 
 ### Configuração do reconhecimento
