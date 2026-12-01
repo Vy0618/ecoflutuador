@@ -1,1 +1,1 @@
-"""Captura, deteccao, navegacao e comunicacao do EcoFlutuador."""
+"""Componentes da nova implementação do EcoFlutuador."""

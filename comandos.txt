@@ -1,3 +1,0 @@
-## Checar aonde a ESP32 está conectada:
-ls /dev/ttyUSB* /dev/ttyACM* 2>/dev/null
-

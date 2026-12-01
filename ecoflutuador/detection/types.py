@@ -1,5 +1,3 @@
-"""Classe, confianca, caixa e centro de uma deteccao."""
-
 from dataclasses import dataclass
 
 
@@ -7,11 +5,9 @@ from dataclasses import dataclass
 class Detection:
     class_name: str
     confidence: float
-    bbox: tuple[int, int, int, int]  # x1, y1, x2, y2
+    bbox: tuple[int, int, int, int]  # x1, y1, x2, y2 na imagem original
 
     @property
-    def centroid(self) -> tuple[int, int]:
+    def centroid(self):
         x1, y1, x2, y2 = self.bbox
-        return (x1 + x2) // 2, (y1 + y2) // 2
-
-
+        return ((x1 + x2) / 2, (y1 + y2) / 2)

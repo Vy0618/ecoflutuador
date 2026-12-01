@@ -1,106 +1,61 @@
-"""Acompanhamento de um alvo e decisao de aproximacao e parada."""
+"""Seleção geométrica de um alvo; o prazo do comando pertence ao coordenador."""
 from dataclasses import dataclass
-
 from .detection.types import Detection
-from .regions import match_target, regions_for_frame, target_order, valid_targets
 
 
-COMMANDS = {"esquerda": "d", "baixo": "s", "meio": "w", "direita": "a"}
 @dataclass(frozen=True)
-class NavigationResult:
-    region: str | None
-    command: str
-    selected: Detection | None
-    changed: bool
-    state: str = "aproximando"
-    approach_complete: bool = False
+class Decision:
+    command: str = 's'
+    target: Detection | None = None
+    arrived: bool = False
 
 
 class Navigation:
-    def __init__(self, bottom_zone_ratio=0.8, horizontal_hysteresis_ratio=.03,
-                 target_max_distance_px=90, target_min_iou=.1, target_missing_frames=3,
-                 allowed_classes=("bottle",)):
-        self.allowed_classes = set(allowed_classes)
-        self.bottom_zone_ratio = bottom_zone_ratio
-        self.horizontal_hysteresis_ratio = horizontal_hysteresis_ratio
-        self.target_max_distance_px = target_max_distance_px
-        self.target_min_iou = target_min_iou
-        self.target_missing_frames = target_missing_frames
-        self.previous_command = None
+    def __init__(self, config):
+        self.bottom = config['display']['bottom_zone_ratio']
+        settings = config['navigation']
+        self.max_distance = settings['target_max_distance_px']
+        self.missing_limit = settings['target_missing_frames']
+        self.margin = settings['horizontal_hysteresis_ratio']
+        self.allowed = set(config[config['detector']]['detection_types'])
         self.target = None
-        self.missing_frames = 0
-        self.horizontal_region = None
-        self.approach_complete = False
-
-    def _result(self, region, command, selected, state):
-        result = NavigationResult(region, command, selected, command != self.previous_command,
-                                  state, self.approach_complete)
-        self.previous_command = command
-        return result
-
-    def _horizontal(self, x, regions):
-        margin = regions.width * self.horizontal_hysteresis_ratio
-        first, second = regions.first_x, regions.second_x
-        previous = self.horizontal_region
-        if previous == "esquerda":
-            first += margin
-            second += margin
-        elif previous == "direita":
-            first -= margin
-            second -= margin
-        elif previous == "meio":
-            first -= margin
-            second += margin
-
-        if x < first:
-            region = "esquerda"
-        elif x > second:
-            region = "direita"
-        else:
-            region = "meio"
-        self.horizontal_region = region
-        return region
+        self.missing = 0
+        self.arrived = False
+        self.direction = 's'
 
     def update(self, detections, width, height):
-        regions = regions_for_frame(width, height, self.bottom_zone_ratio)
-        candidates = valid_targets(detections, width, height, self.allowed_classes)
+        candidates = [d for d in detections if d.class_name in self.allowed]
         if self.target is None:
-            # Maior caixa, com desempate independente da ordem das deteccoes.
-            selected = min(candidates, key=target_order, default=None)
+            selected = max(candidates, key=lambda d: (d.bbox[2] - d.bbox[0]) *
+                           (d.bbox[3] - d.bbox[1]), default=None)
         else:
-            selected = match_target(self.target, candidates, self.target_max_distance_px, self.target_min_iou)
+            x, y = self.target.centroid
+            matches = [d for d in candidates if d.class_name == self.target.class_name
+                       and (d.centroid[0] - x)**2 + (d.centroid[1] - y)**2 <= self.max_distance**2]
+            selected = min(matches, key=lambda d: (d.centroid[0] - x)**2 +
+                           (d.centroid[1] - y)**2, default=None)
         if selected is None:
-            state = "alvo_perdido" if self.target is not None else "sem_alvo"
-            if self.target is not None:
-                self.missing_frames += 1
-                if self.missing_frames >= self.target_missing_frames:
-                    self.target = None
-                    self.missing_frames = 0
-                    self.approach_complete = False
-                    self.horizontal_region = None
-            return self._result(None, "s", None, state)
-
-        self.target = selected
-        self.missing_frames = 0
-        region = "baixo" if selected.centroid[1] >= regions.line_y else self._horizontal(selected.centroid[0], regions)
-        if region == "baixo":
-            self.approach_complete = True
-        if self.approach_complete:
-            return self._result(region, "s", selected, "aproximacao_encerrada")
-        return self._result(region, COMMANDS[region], selected, "aproximando")
-
-    def stop(self):
-        return self._result(None, "s", None, "parado")
-
-
-def record_navigation(log, result, detections, event="reconhecimento", mode="terminal"):
-    target = result.selected
-    log.record(evento=event, regiao=result.region or "sem_alvo",
-               comando=result.command, mudou_comando=result.changed,
-               objeto=None if target is None else target.class_name,
-               confianca=None if target is None else round(target.confidence, 3),
-               caixa=None if target is None else list(target.bbox),
-               centro=None if target is None else list(target.centroid),
-               ymax=None if target is None else target.bbox[3],
-               estado=result.state, aproximacao_encerrada=result.approach_complete,
-               garrafas_detectadas=sum(item.class_name == "bottle" for item in detections), modo=mode)
+            self.missing += 1
+            if self.missing >= self.missing_limit:
+                self.target = None
+                self.arrived = False
+                self.direction = 's'
+            return Decision()
+        self.target, self.missing = selected, 0
+        x, y = selected.centroid
+        self.arrived = self.arrived or y >= height * self.bottom
+        if self.arrived:
+            self.direction = 's'
+            return Decision('s', selected, True)
+        left, right, margin = width / 3, width * 2 / 3, width * self.margin
+        # Histerese apenas nas bordas das regiões; evita alternância por poucos pixels.
+        if self.direction == 'd':
+            left += margin
+        elif self.direction == 'a':
+            right -= margin
+        elif self.direction == 'w':
+            left -= margin
+            right += margin
+        # Alvo à esquerda: motor direito (d). À direita: motor esquerdo (a).
+        self.direction = 'd' if x < left else 'a' if x > right else 'w'
+        return Decision(self.direction, selected)

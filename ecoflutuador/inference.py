@@ -1,121 +1,121 @@
-"""Um processo de inferencia; uma imagem por vez, sem supervisor de reinicio."""
+"""Um processo, uma imagem em processamento, sem supervisor de reinícios."""
 from dataclasses import dataclass
 import multiprocessing as mp
 from queue import Empty, Full
 import time
 
-from .detection.factory import create_detector, detect_frame
+from .camera import Frame
+from .detection.factory import create_detector
 
 
 @dataclass(frozen=True)
-class InferenceResult:
-    sequence: int | tuple[int, int]
-    captured_at: float
+class Result:
+    activation_id: int
+    frame: Frame
     completed_at: float
-    width: int
-    height: int
     detections: list
-    inference_ms: float
 
 
 def inference_process(config, requests, responses):
     try:
         detector = create_detector(config)
-        responses.put(("ready", None))
+        responses.put(('ready', None))
         while True:
-            task = requests.get()
-            if task is None:
-                return
-            sequence, captured_at, frame = task
-            started = time.monotonic()
-            detections = detect_frame(detector, frame, config)
-            completed = time.monotonic()
-            responses.put(("result", InferenceResult(
-                sequence, captured_at, completed, frame.shape[1], frame.shape[0],
-                detections, (completed - started) * 1000)))
+            activation_id, frame = requests.get()
+            detections = detector.detect(frame.image)
+            responses.put(('result', Result(activation_id, frame, time.monotonic(), detections)))
     except Exception as error:
-        responses.put(("error", f"{type(error).__name__}: {error}"))
+        responses.put(('error', f'{type(error).__name__}: {error}'))
 
 
 class InferenceWorker:
-    def __init__(self, config, log, target=inference_process):
-        self.config, self.log, self.target = config, log, target
-        self.context = mp.get_context("spawn")
+    def __init__(self, config, *, target=inference_process):
+        self.config, self.target = config, target
         self.process = None
-        self.ready = False
-        self.busy = False
-        self.next_inference = 0.0
-        self.last_sequence = None
+        self.ready = self.busy = False
+        self.next_submit = 0.0
+        self.last_frame = None
         self.closed = False
 
-    def _start(self, now):
-        self.requests = self.context.Queue(maxsize=1)
-        self.responses = self.context.Queue(maxsize=2)
-        self.process = self.context.Process(target=self.target,
-                                            args=(self.config, self.requests, self.responses), daemon=True)
+    def start(self):
+        if self.process is not None or self.closed:
+            return
+        context = mp.get_context('spawn')
+        self.requests = context.Queue(maxsize=1)
+        self.responses = context.Queue(maxsize=2)
+        self.process = context.Process(target=self.target,
+                                       args=(self.config, self.requests, self.responses), daemon=True)
         self.process.start()
-        self.started = now
-        self.ready = self.busy = False
-        self.log.record(evento="inferencia_iniciando", pid=self.process.pid)
 
-    def _dispose(self):
+    def poll(self):
+        if self.process is None or self.closed:
+            return None
+        result = None
+        try:
+            while True:
+                kind, payload = self.responses.get_nowait()
+                if kind == 'ready':
+                    self.ready = True
+                elif kind == 'result':
+                    self.busy = False
+                    result = payload
+                elif kind == 'error':
+                    raise RuntimeError(f'Falha do modelo: {payload}')
+        except Empty:
+            pass
+        if not self.process.is_alive():
+            raise RuntimeError('Processo de inferência encerrou')
+        return result
+
+    def submit(self, frame, activation_id, now=None):
+        now = time.monotonic() if now is None else now
+        if (self.closed or not self.ready or self.busy or frame is None
+                or now < self.next_submit or frame.sequence == self.last_frame):
+            return False
+        try:
+            self.requests.put_nowait((activation_id, frame))
+        except Full:
+            return False
+        self.busy = True
+        self.last_frame = frame.sequence
+        self.next_submit = now + self.config['detection_interval_ms'] / 1000
+        return True
+
+    def close(self):
+        self.closed = True
         if self.process is None:
             return
         if self.process.is_alive():
             self.process.terminate()
-            self.process.join(timeout=1)
+        self.process.join(timeout=1)
         if self.process.is_alive():
             self.process.kill()
-        if self.process.pid is not None:
             self.process.join(timeout=1)
         self.process.close()
         for queue in (self.requests, self.responses):
             queue.cancel_join_thread()
             queue.close()
         self.process = None
-        self.ready = self.busy = False
 
-    def poll(self, now=None):
-        now = time.monotonic() if now is None else now
-        if self.closed:
-            return None
-        if self.process is None:
-            self._start(now)
-            return None
-        result = None
-        try:
-            while True:
-                kind, payload = self.responses.get_nowait()
-                if kind == "error":
-                    raise RuntimeError(f"Falha do modelo: {payload}")
-                if kind == "ready":
-                    self.ready = True
-                    self.log.record(evento="inferencia_pronta")
-                if kind == "result":
-                    self.busy = False
-                    result = payload
-        except Empty:
-            pass
-        if not self.process.is_alive():
-            raise RuntimeError("Processo do modelo encerrou")
-        return result
 
-    def submit(self, packet, now=None):
-        now = time.monotonic() if now is None else now
-        if self.closed or not self.ready or self.busy or now < self.next_inference:
-            return False
-        if packet[0] == self.last_sequence:
-            return False
-        try:
-            self.requests.put_nowait(packet)
-        except Full:
-            return False
-        self.last_sequence = packet[0]
-        self.busy = True
-        self.submitted_at = now
-        self.next_inference = now + self.config["detection_interval_ms"] / 1000
-        return True
+class Recognition:
+    """Conecta os snapshots ao worker e rejeita resultados de outra janela."""
+    def __init__(self, config, worker=None):
+        self.worker = worker if worker is not None else InferenceWorker(config)
+        self.result = None
+
+    def step(self, snapshot):
+        active = snapshot.ready and snapshot.state == 'reconhecimento_ativo'
+        if not active or (self.result is not None and self.result.activation_id != snapshot.activation_id):
+            self.result = None
+        if active:
+            self.worker.start()
+        result = self.worker.poll()
+        if active and result is not None and result.activation_id == snapshot.activation_id:
+            self.result = result
+        if active:
+            self.worker.submit(snapshot.recognition_frame, snapshot.activation_id)
+        return self.result
 
     def close(self):
-        self.closed = True
-        self._dispose()
+        self.worker.close()

@@ -1,9 +1,29 @@
 {
+  "detector": "ssd_mobilenet",
+  "serial": {
+    "port": "/dev/ttyAMA0",
+    "output": "motors"
+  },
   "camera": {
     "device_index": 0,
     "width": 640,
     "height": 480,
     "fps": 30
+  },
+  "display": {
+    "enabled": true,
+    "bottom_zone_ratio": 0.8
+  },
+  "runtime": {
+    "control_interval_s": 0.02,
+    "command_interval_s": 0.1
+  },
+  "detection_interval_ms": 100,
+  "navigation": {
+    "target_hold_ms": 200,
+    "target_max_distance_px": 90,
+    "target_missing_frames": 3,
+    "horizontal_hysteresis_ratio": 0.03
   },
   "ssd_mobilenet": {
     "model_path": "models/ssd_ecoflutuador/frozen_inference_graph.pb",
@@ -17,34 +37,14 @@
       "cell phone"
     ]
   },
-  "detection_interval_ms": 100,
-  "image_processing": {
-    "enabled": true,
-    "max_width": 640,
-    "max_height": 480
-  },
-  "display": {
-    "bottom_zone_ratio": 0.8
-  },
-  "navigation": {
-    "horizontal_hysteresis_ratio": 0.03,
-    "target_max_distance_px": 90,
-    "target_min_iou": 0.1,
-    "target_missing_frames": 3,
-    "target_hold_ms": 200
-  },
-  "detector": "ssd_mobilenet",
   "yolo": {
     "model_path": "models/yolo_ecoflutuador/models/best (1).onnx",
+    "labels_path": "models/yolo_ecoflutuador/models/classes.txt",
     "confidence_threshold": 0.45,
     "image_size": 320,
     "device": "cpu",
     "detection_types": [
       "bottle"
-    ],
-    "labels_path": "models/yolo_ecoflutuador/models/classes.txt"
-  },
-  "runtime": {
-    "control_interval_s": 0.02
+    ]
   }
 }
