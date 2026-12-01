@@ -26,16 +26,11 @@ class NavigationConfigTests(unittest.TestCase):
             path.write_text(json.dumps(profile))
             return load_config(path)
 
-    def test_runtime_defaults_and_invalid_deadlines(self):
-        self.assertEqual(self.load_profile(None)["runtime"]["result_max_age_s"], 2.5)
+    def test_control_interval_validation(self):
         profile = json.loads((ROOT / "config.json").read_text())
-        for key, value in (("result_max_age_s", 3), ("control_interval_s", .3),
-                           ("inference_timeout_s", 0), ("model_start_timeout_s", float("inf")),
-                           ("retry_initial_s", 31), ("retry_max_s", -1),
-                           ("camera_timeout_s", True)):
-            broken = json.loads(json.dumps(profile))
-            broken["runtime"][key] = value
-            with self.subTest(key=key), patch.object(Path, "read_text", return_value=json.dumps(broken)):
+        for value in (0, .3, True, float("inf")):
+            profile["runtime"]["control_interval_s"] = value
+            with self.subTest(value=value), patch.object(Path, "read_text", return_value=json.dumps(profile)):
                 with self.assertRaises(ValueError):
                     load_config(ROOT / "config.json")
 
@@ -43,7 +38,7 @@ class NavigationConfigTests(unittest.TestCase):
         config = self.load_profile(None)
         self.assertEqual(config["navigation"], {
             "horizontal_hysteresis_ratio": .03, "target_max_distance_px": 90,
-            "target_min_iou": .1, "target_missing_frames": 3, "target_hold_ms": 1800,
+            "target_min_iou": .1, "target_missing_frames": 3, "target_hold_ms": 200,
         })
 
     def test_rejects_invalid_tracking_parameters(self):
@@ -53,7 +48,7 @@ class NavigationConfigTests(unittest.TestCase):
             ("target_min_iou", 1.1), ("target_min_iou", float("nan")),
             ("target_missing_frames", 0), ("target_missing_frames", 1.5),
             ("target_missing_frames", True),
-            ("target_hold_ms", -1), ("target_hold_ms", float("inf")),
+            ("target_hold_ms", -1), ("target_hold_ms", 0), ("target_hold_ms", float("inf")),
             ("target_hold_ms", True),
         ):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):

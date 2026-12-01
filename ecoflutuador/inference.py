@@ -1,4 +1,4 @@
-"""Inferencia isolada e reiniciavel, com uma unica imagem em processamento."""
+"""Um processo de inferencia; uma imagem por vez, sem supervisor de reinicio."""
 from dataclasses import dataclass
 import multiprocessing as mp
 from queue import Empty, Full
@@ -40,13 +40,10 @@ def inference_process(config, requests, responses):
 class InferenceWorker:
     def __init__(self, config, log, target=inference_process):
         self.config, self.log, self.target = config, log, target
-        self.settings = config["runtime"]
         self.context = mp.get_context("spawn")
         self.process = None
         self.ready = False
         self.busy = False
-        self.next_start = 0.0
-        self.retry_delay = self.settings["retry_initial_s"]
         self.next_inference = 0.0
         self.last_sequence = None
         self.closed = False
@@ -78,47 +75,29 @@ class InferenceWorker:
         self.process = None
         self.ready = self.busy = False
 
-    def _failure(self, reason, now):
-        self.log.record(evento="inferencia_falha", mensagem=reason, nova_tentativa_s=self.retry_delay)
-        self._dispose()
-        self.next_start = now + self.retry_delay
-        self.retry_delay = min(self.settings["retry_max_s"], self.retry_delay * 2)
-
     def poll(self, now=None):
         now = time.monotonic() if now is None else now
         if self.closed:
             return None
         if self.process is None:
-            if now >= self.next_start:
-                try:
-                    self._start(now)
-                except Exception as error:
-                    self._failure(str(error), now)
+            self._start(now)
             return None
         result = None
         try:
             while True:
                 kind, payload = self.responses.get_nowait()
                 if kind == "error":
-                    self._failure(payload, now)
-                    return None
+                    raise RuntimeError(f"Falha do modelo: {payload}")
                 if kind == "ready":
                     self.ready = True
                     self.log.record(evento="inferencia_pronta")
                 if kind == "result":
                     self.busy = False
-                    self.retry_delay = self.settings["retry_initial_s"]
                     result = payload
         except Empty:
             pass
         if not self.process.is_alive():
-            self._failure("Processo de inferencia terminou", now)
-            return None
-        limit = self.settings["inference_timeout_s"] if self.ready else self.settings["model_start_timeout_s"]
-        reference = self.submitted_at if self.ready and self.busy else self.started
-        if (not self.ready or self.busy) and now - reference >= limit:
-            self._failure("Tempo limite da inferencia" if self.ready else "Tempo limite ao carregar modelo", now)
-            return None
+            raise RuntimeError("Processo do modelo encerrou")
         return result
 
     def submit(self, packet, now=None):

@@ -12,9 +12,9 @@ A tela OLED SSD1306 mostra os comandos e as distâncias medidas pelos sensores.
 O V4.1 é o projeto principal, iniciado por `object-ident.py` na raiz do repositório.
 Os módulos Python ficam no pacote `ecoflutuador/`. Na montagem final,
 a câmera USB fica conectada à Raspberry Pi 5. Captura, inferência e controle
-serial têm responsabilidades separadas. A visão continua ativa enquanto os
-motores aguardam o sensor ou a recuperação da comunicação. Uma distância válida
-menor que 15 cm libera os movimentos por uma janela de 30 segundos.
+serial têm responsabilidades separadas. A câmera pode mostrar vídeo enquanto os motores aguardam o sensor. Uma distância válida
+menor que 15 cm libera a inferência e os movimentos. A janela permanece ativa por 30 segundos fixos; após 200 ms sem nova detecção,
+somente os motores param. Ao terminar a janela, aguarda outra leitura do sensor.
 Sem serial, o programa executa visão e decisões sem acionar a ESP32.
 
 As instruções de instalação, setup e testes estão em
@@ -61,241 +61,59 @@ O código contempla as APIs 2.x e 3.x; o caminho 3.x foi exercitado na simulaç�
 
 ## Fluxos e funcionamento
 
-### Arquitetura
-
-O programa lê e valida o `config.json` uma vez ao iniciar. O campo `detector`
-escolhe `ssd_mobilenet` (padrão) ou `yolo`; `--detector` pode sobrescrever essa
-escolha. A configuração efetiva é compartilhada com o controle e com o processo
-de inferência. Reinícios automáticos reutilizam esse mesmo conjunto de valores.
-
-No reconhecimento ao vivo, o trabalho é dividido em quatro partes:
-
-1. **Captura:** uma thread lê a câmera continuamente, mantendo somente o frame
-   mais recente, seu número de sequência e o instante da captura.
-2. **Inferência:** um processo separado, iniciado com `spawn`, carrega o detector
-   selecionado. Processa uma imagem por vez e devolve detecções com dimensões,
-   sequência, instante de captura e tempo de processamento. Frames intermediários
-   não formam uma fila de espera.
-3. **Controle:** a thread `controle-uart` concentra a navegação e todo acesso à
-   serial. Aceita resultados recentes, acompanha o sensor, solicita parada quando
-   a decisão vence e recupera a conexão automaticamente.
-4. **Supervisão e vídeo:** o ciclo principal recebe resultados sem esperar pela
-   inferência, atualiza a janela, reinicia o processo do modelo quando necessário
-   e tenta reabrir a câmera após falhas de captura.
-
-SSD e YOLO devolvem o mesmo contrato `Detection`: classe, confiança e caixa
-`(x1, y1, x2, y2)`, com centro calculado a partir da caixa. O SSD usa a preparação
-proporcional e restauração de coordenadas; o YOLO recebe BGR original, cria a entrada quadrada com padding e restaura
-as coordenadas após a inferência ONNX. A navegação usa `detection_types` da seção do modelo
-selecionado: o perfil SSD inclui `bottle` e `cell phone`, e o perfil YOLO, `bottle`.
-
-A câmera pode exibir vídeo durante a espera, mas a inferência e as caixas
-aguardam `INICIAR:1`. O controle exige conexão pronta, sensor liberado e
-uma decisão com menos de 2,5 s desde a captura. Após reconectar ou mudar a janela
-do sensor, resultados de imagens anteriores à transição são descartados.
-A ESP32 mantém o PWM, a janela de 30 s e o watchdog de 3 s localmente.
-
-O modo `--image` é diferente: carrega o modelo, processa uma imagem e salva o
-resultado no processo principal, sem câmera, controlador serial ou recuperação
-contínua. Ele é útil para comparar os detectores.
-
-| Arquivo ou pasta | Responsabilidade |
-|---|---|
-| `object-ident.py` | Argumentos, leitura inicial da configuração, desenho e modo de imagem estática |
-| `config.py` / `config.json` | Validação, seleção do detector, caminhos e prazos |
-| `ecoflutuador/runtime.py` | Supervisão ao vivo, encaminhamento de frames/resultados, vídeo e recuperação da câmera |
-| `ecoflutuador/camera.py` | Captura em thread, frame mais recente e instante de captura |
-| `ecoflutuador/inference.py` | Processo de inferência, limite de uma tarefa e reinício após falhas/travamentos |
-| `ecoflutuador/control.py` | Navegação, validade das decisões, proprietário único da UART e reconexão |
-| `ecoflutuador/detection/factory.py` | Criação do SSD/YOLO com parâmetros do JSON e preparação específica de cada modelo |
-| `ecoflutuador/detection/types.py` | Contrato `Detection` compartilhado |
-| `ecoflutuador/detection/ssd_mobilenet_detector.py` | Inferência SSD e filtros de classe/confiança |
-| `models/yolo_ecoflutuador/yolo_detector.py` | Inferência YOLO e filtros de classe/confiança |
-| `ecoflutuador/image_processing.py` | Redução proporcional e restauração de caixas no fluxo SSD |
-| `ecoflutuador/regions.py` / `navigation.py` | Associação geométrica, seleção de alvo, histerese e decisão de movimento/parada |
-| `ecoflutuador/esp32_link.py` | Protocolo UART, confirmações, heartbeat e rastreamento das mensagens |
-| `ecoflutuador/command_log.py` | Registros JSONL com rotação e escrita protegida entre threads |
-| `models/ssd_ecoflutuador/` / `models/yolo_ecoflutuador/models/` | Pesos e arquivos auxiliares dos modelos |
-| `firmware/ControleESP32/` | Firmware Arduino, sensores, ESCs e configuração do PlatformIO |
-| `tests/` | Testes de configuração, visão, controle, recuperação e firmware simulado |
-| `docs/` | Guias técnicos e registros históricos; alguns descrevem versões anteriores |
-
-### Organização das pastas
-
-```text
-.
-├── object-ident.py             # Entrada do programa
-├── config.py                   # Leitura e validação da configuração
-├── config.json                 # Parâmetros e caminhos dos modelos
-├── README.md
-├── requirements.txt
-├── ecoflutuador/                # Módulos da aplicação
-│   ├── __init__.py
-│   ├── camera.py
-│   ├── command_log.py
-│   ├── control.py
-│   ├── inference.py
-│   ├── runtime.py
-│   ├── esp32_link.py
-│   ├── image_processing.py
-│   ├── navigation.py
-│   ├── regions.py
-│   └── detection/
-│       ├── factory.py
-│       ├── types.py
-│       └── ssd_mobilenet_detector.py
-├── docs/
-│   ├── guias/estudo_do_codigo.md
-│   └── historico/diario.txt
-├── firmware/ControleESP32/
-├── models/
-│   ├── origem.json             # Origem e hashes dos arquivos SSD
-│   ├── ssd_ecoflutuador/      # Pesos, grafo e rótulos SSD
-│   │   ├── frozen_inference_graph.pb
-│   │   ├── ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt
-│   │   └── coco.names
-│   └── yolo_ecoflutuador/
-│       ├── yolo_detector.py
-│       ├── types.py            # Reexporta o contrato compartilhado
-│       └── models/
-│           ├── best (1).onnx   # Modelo usado em CPU
-│           ├── classes.txt     # Classes do modelo
-│           └── best (1).pt     # Checkpoint original, não usado na execução
-├── tests/
-└── logs/                       # Gerados durante a execução
-```
-
-Os comandos de execução continuam usando `object-ident.py` na raiz. Para importar
-os componentes em outros scripts, use `ecoflutuador`, por exemplo
-`from ecoflutuador.esp32_link import Esp32Link`.
-Os caminhos dos modelos continuam relativos a `config.json`; a configuração e o
-log padrão são localizados a partir dos arquivos do projeto, mesmo ao iniciar
-o programa de outro diretório.
-
-O reconhecimento executa com os módulos e modelos locais. A origem no AquaMonitor
-e as referências às versões anteriores estão registradas em `models/origem.json`
-e nos relatórios em `docs/`.
-
-### Fluxograma de execução
+Há dois estados normais:
 
 ```mermaid
-flowchart TD
-    JSON[config.json e argumentos] --> INIT[Validar e registrar configuracao efetiva]
-    INIT --> UI[Supervisao e video no processo principal]
-    INIT --> CTRL[Thread controle-uart]
-    UI --> CAM[Thread de captura: frame mais recente e timestamp]
-    CAM --> MODEL[Processo separado: SSD ou YOLO]
-    MODEL --> RESULT[Deteccoes e timestamp da imagem]
-    RESULT --> UI
-    RESULT --> CTRL
-    CTRL --> VALID{"Conexao e sensor prontos?<br/>Imagem recente e posterior a transicao?"}
-    VALID -->|Sim| NAV[Navegacao: alvo, regioes e histerese]
-    VALID -->|Nao| STOP[Manter ou solicitar parada]
-    NAV --> UART[UART: comando ou heartbeat dentro da validade]
-    STOP --> UART
-    UART --> ESP[ESP32: ESCs, sensores, OLED e watchdog]
-    ESP -->|Confirmacoes e estado do sensor| CTRL
-    UART -->|Falha| RETRY[Parar, invalidar decisao e reconectar com espera crescente]
-    RETRY --> CTRL
-    MODEL -->|Falha ou travamento| RESTART[Supervisor reinicia o processo]
-    RESTART --> MODEL
+stateDiagram-v2
+    [*] --> AguardandoUltrassom
+    AguardandoUltrassom --> ReconhecimentoAtivo: INICIAR:1
+    ReconhecimentoAtivo --> AguardandoUltrassom: INICIAR:0 após 30 s
 ```
 
-As setas representam troca de dados entre componentes concorrentes. O vídeo
-continua durante a recuperação da serial; a inferência aguarda a liberação do sensor. A validade é conferida
-pelo controle mesmo sem uma nova inferência; heartbeat não prolonga a vida da
-imagem. Ao encerrar, o sistema solicita parada e libera controle, processo do
-modelo, câmera, log e janela.
+A ESP32 é a única responsável pelos 30 segundos. Comandos dos motores e
+leituras adicionais dos sensores não renovam esse prazo. Após o vencimento,
+ela para e aguarda uma nova leitura válida abaixo de 15 cm em qualquer sensor.
 
-A imagem tem três regiões superiores e uma faixa inferior de parada. Na resolução
-640×480 com a configuração atual, as linhas ficam em `x=213`, `x=426` e `y=384`.
-O cálculo acompanha a resolução real do frame.
+Durante a espera, a câmera pode mostrar vídeo, mas o modelo não processa frames.
+Na primeira ativação, carrega-se o detector escolhido por `--detector`. Ele fica
+carregado para as próximas janelas, processando frames apenas quando autorizado.
+O carregamento inicial faz parte da primeira janela de 30 s.
 
-| Região do alvo | Comando | Interpretação na ESP32 |
-|---|---|---|
-| Esquerda | `d` | Somente motor direito: virar à esquerda |
-| Meio | `w` | Ambos os motores: avançar |
-| Direita | `a` | Somente motor esquerdo: virar à direita |
-| Baixo, alvo ausente/inválido ou aproximação encerrada | `s` | Ambos parados |
+Cada resultado novo com alvo atualiza a direção. Uma perda breve mantém o
+último comando por **200 ms desde a conclusão da última detecção**, conforme
+`navigation.target_hold_ms`. Reenvios, resultados vazios e frames repetidos
+não renovam esse prazo. Ao vencer, somente os motores param; o reconhecimento
+continua até acabar a janela. Se aparecer outro alvo, os motores podem retomar.
 
-Os comandos são minúsculos e terminados por nova linha. O centro da bounding box
-determina a posição horizontal e vertical. A caixa não precisa caber inteira no terço.
-Quando o centro alcança a linha inferior, o sistema encerra a aproximação daquele
-alvo e mantém a parada, mesmo se a caixa recuar acima da linha. Apenas a ponta
-do objeto entrar na faixa inferior não provoca mais a parada.
+O **centro da bounding box** atingindo ou atravessando a linha inferior marca o
+objetivo como detectado: a tela mostra `OBJETIVO DETECTADO`, o log recebe
+`objeto_detectado` e os motores param. Isso é uma confirmação visual, não um
+sensor de coleta física. A janela de reconhecimento continua aberta.
 
-A seleção inicial prioriza a maior área, depois confiança e coordenadas para
-desempate. Depois o alvo é associado por sobreposição das caixas ou distância
-entre centros. A histerese evita trocas excessivas de direção nas divisórias.
-Uma perda breve mantém o último movimento pelo prazo `navigation.target_hold_ms`
-do `config.json` (1800 ms por padrão), contado desde a primeira inferência que
-identifica a perda. `0` desativa a permanência. A referência só é liberada após o prazo e o número
-configurado de inferências ausentes. Ao reencontrar o alvo, a contagem é zerada;
-uma perda posterior inicia outro prazo. Ausências consecutivas não o reiniciam.
+| Módulo | Responsabilidade |
+|---|---|
+| `object-ident.py` | Argumentos, config.json, desenho e imagem estática |
+| `ecoflutuador/runtime.py` | Câmera, janela e entrega dos frames quando ativo |
+| `ecoflutuador/inference.py` | Um único processo do modelo, uma imagem por vez |
+| `ecoflutuador/navigation.py` | Selecionar alvo e calcular direção pela caixa |
+| `ecoflutuador/control.py` | Tolerância de 200 ms e único escritor da UART |
+| `ecoflutuador/esp32_link.py` | Configuração da ESP32, envio e respostas seriais |
+| `firmware/ControleESP32/ControleESP32.ino` | Ultrassons, janela fixa e PWM |
 
-A faixa inferior indica proximidade para a rede. **Ela não confirma coleta
-física e não incrementa um contador de garrafas coletadas.**
+Não há rearme por perda do alvo, reconexão automática, supervisores de reinício
+do modelo ou câmera, nem limite extra de idade de resultado. Cada resultado
+precisa ser de um frame novo, capturado na janela atual. A inferência fica em
+processo separado para não bloquear o envio dos comandos.
 
-### Comunicação e parada
+O controle transmite o comando atual a cada 100 ms durante a janela, inclusive
+`s` quando não há alvo. Mantêm-se as confirmações da serial, a parada ao fechar
+o programa e o watchdog de 3 s na ESP32. `TIMEOUT:s` informa uma parada dos
+motores; não encerra o reconhecimento. Erros reais de porta, configuração ou
+modelo são informados, sem tentativas automáticas de reconexão.
 
-A ligação usa 115200 baud, 8N1. O Python consulta a ESP32, solicita parada,
-envia o modo, verifica `CONFIG_OK` e aguarda `READY`. Confirma outra parada
-antes de autorizar movimentos. Cada comando enviado recebe uma confirmação.
-Movimentos iguais são suprimidos; quando uma decisão recente mantém o comando,
-o heartbeat renova o timeout no máximo uma vez por segundo.
-
-O argumento explícito `--output motors` configura os motores pela UART e
-habilita a ativação pelo sensor no código atual. A ESP32 anuncia
-`CONFIG_REQUIRED` na inicialização e só prepara o acionamento após uma
-configuração válida. Consulte [Execução com motores](#execução-com-motores).
-
-Os três HC-SR04 compartilham TRIG no GPIO 21, VCC e GND. Os ECHOs são separados:
-sensor 1 no GPIO 19, sensor 2 no GPIO 35 e sensor 3 no GPIO 32.
-A ESP32 dispara os três a cada 100 ms e acompanha os ECHOs no mesmo disparo,
-com uma única espera máxima de 30 ms para o conjunto. Com a ativação por
-proximidade habilitada, uma leitura válida abaixo de 15 cm em **qualquer sensor** envia
-`INICIAR:1`, liberando o controle dos movimentos por 30 segundos. Ao expirar,
-a ESP32 para localmente e envia `INICIAR:0`; o Python volta à espera. A consulta
-`?` também informa esse estado. Isso vale para UART2 e USB, com OLED ou motores;
-o modo sem `--serial-port` continua reconhecendo sem depender do sensor.
-Leituras próximas durante a janela não reiniciam o prazo. Após o vencimento,
-uma nova leitura abaixo de 15 cm pode abrir outra janela, mesmo sem afastar o
-objeto. A navegação é reiniciada em cada transição; resultados de inferências
-que atravessarem uma transição são descartados.
-
-O controle renova movimentos somente enquanto a decisão visual permanece
-válida. Uma falha serial solicita parada e inicia a reconexão automática,
-mantendo a visão ativa. Se a comunicação ficar indisponível, o watchdog da
-ESP32 aplica a parada após três segundos. Sem um alvo anterior, a decisão é `s`;
-se um alvo acompanhado desaparecer, a parada ocorre ao vencer a permanência.
-A rotina de controle verifica o vencimento independentemente da inferência. A permanência não adia
-a parada na faixa inferior, em falhas ou no fim da janela ultrassônica.
-
-No modo motores, `s` aplica o pulso mínimo de 1000 µs aos dois ESCs. O firmware
-usa PWM de 50 Hz, resolução de 16 bits e pulsos de 1000–2000 µs. A potência
-inicial é 30% por ESC, com alvo de 1300 µs. Há armamento de três segundos e rampa
-não bloqueante de 15 µs a cada 20 ms. No modo OLED, nenhum PWM é gerado.
-A tela é inicializada ao ligar e mostra o comando interpretado e as três distâncias
-em centímetros nos dois modos: `Dist1`, `Dist2` e `Dist3`, correspondentes aos
-ECHOs 19, 35 e 32, respectivamente. Sem leitura válida, a linha daquele sensor
-mostra `sem eco`. A menor distância válida é usada para a ativação; sensores
-sem resposta não impedem a ativação pelos demais.
-Os três HC-SR04 são medidos a cada 100 ms durante a operação.
-
-### Visualização e registros
-
-O vídeo é exibido por padrão e mostra as linhas divisórias, as bounding boxes,
-a confiança, o alvo selecionado e o comando atual. O reconhecimento também
-pode operar sem janela ou processar uma imagem estática.
-Durante a espera pelo HC-SR04, a câmera e as linhas continuam visíveis, com
-comando `s`; a inferência e as caixas recentes continuam sendo atualizadas.
-
-O terminal registra timestamp, região, objeto, quantidade de garrafas detectadas
-e comando. O arquivo JSONL guarda os dados completos, incluindo caixa, centro,
-confiança e estado da aproximação, com rotação de aproximadamente 2 MB e três
-arquivos anteriores. A quantidade conta somente `bottle` no quadro, sem confirmar
-coleta física. Os exemplos de execução e leitura dos logs estão no
-[guia de testes](#logs-e-acompanhamento).
+O perfil solicita inferências a cada 100 ms. Se a Raspberry não produzir uma
+nova detecção em 200 ms, os motores podem parar entre resultados; o programa
+continua ativo. A duração real precisa ser medida no protótipo.
 
 ## Hardware utilizado
 
@@ -447,7 +265,7 @@ tenha sua versão original dentro de `docs/`. A câmera é USB e o vídeo é exi
 `--no-display` permite executar sem janela.
 
 Na execução com `--output motors`, o comportamento atual exige a janela de
-30 s do sensor para iniciar a inferência e movimentar os motores.
+ativação do sensor para iniciar a inferência e movimentar os motores.
 Sem serial, a câmera e a detecção também funcionam continuamente.
 
 ### Conteúdo
@@ -604,13 +422,11 @@ na raiz do projeto, independentemente da pasta de onde o comando é executado.
 Para escolher outro arquivo, use `--config /caminho/perfil.json`. Caminhos de
 pesos e rótulos relativos são resolvidos a partir da pasta desse JSON.
 As seções `ssd_mobilenet` e `yolo` fornecem os parâmetros ao detector selecionado;
-o processo separado recebe a mesma configuração já validada, inclusive nas
-reinicializações automáticas. O evento `configuracao` no log registra o caminho
+o processo separado recebe a mesma configuração já validada. O evento `configuracao` no log registra o caminho
 absoluto do arquivo e os parâmetros efetivamente utilizados.
 
 A leitura acontece ao iniciar o programa. Depois de editar o JSON, reinicie a
-execução para aplicar as alterações; reconectar a serial ou reiniciar somente
-o processo do modelo não relê o arquivo. `models/yolo_ecoflutuador/config.example.json`
+execução para aplicar as alterações. `models/yolo_ecoflutuador/config.example.json`
 é apenas um exemplo e não é carregado pelo programa principal. Ao integrar os
 módulos em outro programa, use `create_detector(load_config())`; instanciar
 `YoloDetector()` diretamente usa os padrões do construtor, sem ler o JSON.
@@ -641,12 +457,10 @@ Para verificar uma imagem sem câmera nem motores:
 python object-ident.py --detector yolo --image foto.jpg --image-output resultado-yolo.jpg
 ```
 
-O intervalo de 300 ms entre detecções não garante esse desempenho. A inferência
-roda em um processo separado do controle serial e da janela. Resultados com
-mais de 2,5 s desde a captura são descartados; se o modelo não entregar uma
-decisão válida, os motores ficam parados e o reconhecimento continua. Meça a
-latência na Raspberry: esse limite não deve ser ampliado para mascarar um
-modelo lento. O watchdog e a janela dos sensores continuam no firmware.
+O intervalo mínimo entre inferências é 100 ms; a velocidade real depende do modelo
+e da Raspberry. O processo separado impede que a inferência bloqueie a UART.
+Após 200 ms da última detecção concluída, somente os motores param.
+O watchdog e a janela fixa de 30 segundos continuam no firmware.
 A integração não comprova a precisão em ambiente marítimo; compare os modelos
 nas mesmas imagens representativas.
 
@@ -671,7 +485,7 @@ argumento é omitido. As opções `--output oled`, `--ultrasonic` e
 acrescentadas ao comando. A implementação ainda as aceita por compatibilidade.
 
 Com `--output motors`, o comportamento atual ativa o reconhecimento após uma
-leitura abaixo de 15 cm em qualquer HC-SR04, por uma janela de 30 segundos.
+leitura abaixo de 15 cm em qualquer HC-SR04; comandos válidos mantêm a janela ativa.
 Não é necessário acrescentar um argumento de ultrassônico.
 
 Use o perfil `esp32` no firmware para a comunicação UART2. A porta
@@ -800,7 +614,7 @@ python object-ident.py --serial-port /dev/ttyUSB0 --output motors
 O programa consulta a placa, solicita parada, envia `CONFIG:MOTORES:1`,
 exige `CONFIG_OK:MOTORES:1`, espera `READY` e confirma outra parada. A preparação
 da saída leva cerca de três segundos. O controle dos motores aguarda
-`INICIAR:1`, enviado após o disparo do sensor, e opera na janela de 30 s.
+`INICIAR:1`, enviado após o disparo do sensor, e opera enquanto houver alvo válido.
 A câmera pode exibir vídeo durante a espera; a inferência aguarda `INICIAR:1`.
 Isso vale para USB e UART2; é preciso gravar o firmware atualizado.
 
@@ -826,13 +640,9 @@ enquanto a mesma aproximação estiver encerrada, `s` permanece esperado.
 Somente com a ativação por proximidade habilitada, aproxime um objeto abaixo
 de 15 cm de qualquer sensor. Repita o teste separadamente nos três sensores,
 conferindo também `Dist1`, `Dist2` e `Dist3` no OLED.
-Ao terminar a janela, confira `INICIAR:0` e a parada, mesmo que ainda haja uma
-garrafa na câmera. O firmware rejeita movimentos enquanto aguarda o sensor.
-Sem eco válido, nenhuma janela deve começar. Para conferir o vencimento,
-execute sem `--duration` ou use um tempo maior que 30 s e afaste o objeto do
-sensor após o disparo. Se ele continuar abaixo de 15 cm, a próxima leitura
-após o vencimento poderá abrir outra janela. Leituras próximas ou sem eco
-durante uma janela não reiniciam nem encerram seu prazo.
+Retire o alvo da câmera: após cerca de 200 ms sem nova detecção, confira `s`.
+O reconhecimento deve continuar até os 30 segundos, quando chega `INICIAR:0`.
+Uma nova leitura válida pode abrir outra janela. Sem eco válido, nenhuma janela começa.
 
 O mesmo teste aceita `--no-display` e `--duration 20`. Para testar comandos
 manualmente, sem a câmera, use o monitor serial descrito em [Comandos úteis](#comandos-úteis).
@@ -984,80 +794,35 @@ Ou headless, adequado ao acesso SSH:
 python object-ident.py --serial-port /dev/ttyAMA0 --output motors --no-display
 ```
 
-Confira a sequência `d → w → a → s`, a parada ao perder o alvo e o timeout.
+Confira a sequência `d → w → a → s` e a parada cerca de 200 ms após perder o alvo.
 Aproxime um objeto abaixo de 15 cm de qualquer um dos três HC-SR04 e confira
-`INICIAR:0` e a parada ao completar 30 s. Para testar só a câmera, execute
+`INICIAR:0` ao terminar a janela de 30 segundos. Para testar só a câmera, execute
 sem `--serial-port` e sem `--output motors`. A preparação completa também está no
 [guia físico](docs/TESTE_FISICO_RPI5.md).
 
 ### Configuração do reconhecimento
 
-Edite [config.json](config.json) e reinicie o programa para aplicar as mudanças.
+Todos os parâmetros são lidos do `config.json` ao iniciar. `--detector` substitui
+apenas o seletor do modelo. SSD reconhece as classes COCO, incluindo `bottle` e
+`cell phone`; o YOLO atual possui `bottle`, `can`, `carton`, `paper` e `plastic`,
+com apenas `bottle` habilitado no perfil.
 
-| Parâmetro | Valor atual | Efeito |
+| Campo | Valor atual | Uso |
 |---|---|---|
-| `camera.device_index` | `0` | Índice da webcam |
-| `camera.width` / `height` | `640` / `480` | Resolução solicitada |
-| `camera.fps` | `30` | FPS solicitado à câmera e limite de atualização do vídeo ao vivo |
-| `detector` | `ssd_mobilenet` | Modelo selecionado; pode ser sobrescrito por `--detector` |
-| `ssd_mobilenet.confidence_threshold` | `0.45` | Confiança mínima |
-| `ssd_mobilenet.input_width` / `input_height` | `320` / `320` | Entrada da rede |
-| `ssd_mobilenet.detection_types` | `["bottle", "cell phone"]` | Classes reconhecidas e usadas para navegação |
-| `yolo.model_path` | `models/yolo_ecoflutuador/models/best (1).onnx` | Modelo YOLO usado pelo OpenCV |
-| `yolo.labels_path` | `models/yolo_ecoflutuador/models/classes.txt` | Nomes das classes na ordem da saída ONNX |
-| `yolo.confidence_threshold` | `0.45` | Confiança mínima do YOLO |
-| `yolo.image_size` | `320` | Tamanho solicitado para entrada do YOLO |
-| `yolo.device` | `cpu` | Único dispositivo aceito pelo detector ONNX |
-| `yolo.detection_types` | `["bottle"]` | Classes YOLO usadas para navegação |
-| `detection_interval_ms` | `300` | Intervalo mínimo entre inferências |
-| `image_processing.enabled` | `true` | Redução proporcional no fluxo SSD |
-| `image_processing.max_width` / `max_height` | `640` / `480` | Limites do frame preparado para o SSD |
-| `display.bottom_zone_ratio` | `0.8` | Linha horizontal em 80% da altura |
-| `navigation.horizontal_hysteresis_ratio` | `0.03` | Margem de troca de região |
-| `navigation.target_max_distance_px` | `90` | Distância máxima para associação por centro |
-| `navigation.target_min_iou` | `0.1` | Sobreposição mínima para associação |
-| `navigation.target_missing_frames` | `3` | Inferências ausentes para liberar o alvo |
-| `navigation.target_hold_ms` | `1800` | Prazo máximo do último movimento após perder o alvo, em milissegundos |
+| `detector` | `ssd_mobilenet` | Modelo padrão |
+| `ssd_mobilenet` / `yolo` | Seções do JSON | Pesos, classes e confiança |
+| `detection_interval_ms` | `100` | Intervalo mínimo solicitado entre inferências |
+| `navigation.target_hold_ms` | `200` | Prazo do comando desde a última detecção concluída |
+| `display.bottom_zone_ratio` | `0.8` | Linha inferior em 80% da altura |
+| `navigation.target_max_distance_px` | `90` | Associação do alvo por centro |
+| `navigation.target_min_iou` | `0.1` | Associação por sobreposição |
+| `navigation.target_missing_frames` | `3` | Ausências para liberar referência do alvo |
+| `navigation.horizontal_hysteresis_ratio` | `0.03` | Margem entre regiões |
+| `runtime.control_interval_s` | `0.02` | Frequência de atualização do controle |
 
-Para ajustar a permanência do comando durante uma perda breve, edite
-`navigation.target_hold_ms` no `config.json` e reinicie o Python. Por exemplo:
-
-```json
-"target_hold_ms": 1800
-```
-
-O valor é em milissegundos desde a primeira inferência sem o alvo; `0` desativa a
-permanência. Ausências consecutivas não renovam o prazo. Reencontrar o alvo
-zera a contagem para uma perda futura. A faixa inferior, falhas e
-o encerramento da janela ultrassônica continuam provocando parada imediata.
-O JSONL marca a perda breve como `alvo_temporariamente_perdido`. Quando o prazo
-vence sem nova decisão válida, `estado_controle` passa para
-`aguardando_deteccao_recente`. A idade máxima da imagem pode encurtar a permanência.
-
-FPS e inferência são controles separados: o vídeo é atualizado até 30 vezes
-por segundo, e o intervalo de 300 ms permite no máximo cerca de 3,3 inferências
-por segundo, se o modelo acompanhar esse ritmo. A captura real depende da
-câmera. O processo recebe o frame mais recente ao ficar livre, sem acumular
-trabalho. Meça a duração e a idade do resultado na Raspberry; uma imagem com
-2,5 s ou mais já não pode autorizar movimento no perfil atual.
-
-Os prazos de validade, controle, reinício e reconexão estão na seção `runtime`.
-Os valores e seus efeitos estão em
-[Recuperação autônoma](#recuperação-autônoma-e-validade-das-decisões).
-
-Os caminhos do modelo são relativos ao JSON:
-
-```text
-models/ssd_ecoflutuador/frozen_inference_graph.pb
-models/ssd_ecoflutuador/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt
-models/ssd_ecoflutuador/coco.names
-models/yolo_ecoflutuador/models/best (1).onnx
-models/yolo_ecoflutuador/models/classes.txt
-```
-
-`coco.names` usa um nome por linha, com o ID definido pela posição. A origem e
-os hashes dos arquivos SSD estão em [models/origem.json](models/origem.json).
-`display` configura a linha inferior; a janela é controlada pelo comando.
+A janela de 30 s e o limiar de 15 cm ficam no firmware da ESP32. As opções
+antigas `result_max_age_s`, timeouts de inferência e parâmetros de retry foram
+retirados do fluxo ativo.
 
 ### Comandos úteis
 
@@ -1120,7 +885,7 @@ O monitor serial da Arduino IDE também pode ser usado com **115200 baud** e
 | `CMD_OK:<comando>` | Confirmação de aceitação |
 | `CAPS:HEARTBEAT` | Anúncio de suporte ao heartbeat |
 | `h` / `HB_OK` | Renovação do timeout sem mudar o movimento |
-| `TIMEOUT:s` | Parada após três segundos sem mensagens de movimento/heartbeat |
+| `TIMEOUT:s` | Parada após três segundos sem comandos válidos; não encerra o reconhecimento |
 | `ERROR:<motivo>` | Erro informado pelo firmware |
 | `INICIAR:1` / `INICIAR:0` | Liberado / aguardando o sensor; sem ultrassônico, a liberação é contínua |
 
@@ -1133,21 +898,19 @@ Os três HC-SR04 são lidos em todos os modos a cada 100 ms, com um único pulso
 TRIG e acompanhamento simultâneo dos ECHOs por até 30 ms no total.
 Quando a ativação por proximidade está habilitada, uma distância válida abaixo
 de 15 cm em qualquer sensor libera a janela. A ESP32 encerra os movimentos
-localmente após 30 s; `h` não prolonga essa autorização. `INICIAR:1/0` são
+localmente após 30 s fixos; movimentos não renovam a janela. `INICIAR:1/0` são
 mensagens enviadas pela ESP32, não comandos manuais para forçar a liberação.
 
 A configuração é mantida apenas em RAM e reaplicada pelo Python a cada execução.
 Para trocar o modo, encerre o programa e inicie novamente com os argumentos desejados.
 
 O Python espera até oito segundos por `READY` e um segundo por confirmação.
-Suprime movimentos repetidos e envia `h` no máximo uma vez por segundo, quando
-uma decisão recente mantém o comando. A renovação é feita pela rotina de
-controle serial independente, mas somente enquanto a decisão visual permanece
-dentro do prazo de validade. Para este teste, grave o
+Repete o comando atual a cada 100 ms durante a janela ativa.
+Somente uma nova detecção renova o prazo de 200 ms; depois envia parada. Para este teste, grave o
 firmware atualizado, que informa a liberação contínua ou pelo HC-SR04.
 
-Falhas de comunicação solicitam `s`, invalidam a decisão e iniciam a reconexão
-automática sem encerrar o vídeo. A inferência aguarda novamente o sensor. Quando a serial está
+Falhas de comunicação solicitam `s`, encerram o controle e informam o erro.
+A ausência de detecção não é tratada como falha serial. Quando a serial está
 totalmente indisponível, o watchdog da ESP32 aplica a parada. Comandos inválidos
 também param os motores. No modo manual, sem novas mensagens, a parada ocorre
 após três segundos.
@@ -1180,9 +943,9 @@ a configuração JSON ajusta o reconhecimento.
 | Acesso negado à serial | Grupo da porta e outro programa usando o dispositivo |
 | OLED não mostra texto | Alimentação, SDA=23, SCL=22 e endereço `0x3C`; a tela mostra o estado desde a inicialização nos dois modos |
 | Motores não acionam | `--output motors`, confirmação `CONFIG_OK`, sensor quando habilitado, alimentação dos ESCs e pinagem |
-| Estado `aguardando_deteccao_recente` | Ver `inferencia_concluida`, `deteccao_descartada` e idade da imagem; o padrão aceita menos de 2,5 s |
-| Estado `reconectando` | Ver `serial_falha`, mensagens RX/TX, perfil do firmware e ligação da UART |
-| Reinícios frequentes do modelo | Ver `inferencia_falha`, pesos, dependências, memória e duração da inferência |
+| Reconhecimento ativo com motores parados | Ausência de alvo por 200 ms é normal; conferir classes e posição da caixa |
+| Estado `erro_serial` | Ver `serial_falha`, mensagens RX/TX, perfil do firmware e ligação da UART; reiniciar após corrigir a falha |
+| Erro ao iniciar o modelo | Conferir pesos, dependências e memória; não há reinício automático |
 | Paradas por timeout | Conferir `TIMEOUT:s`, tempos de confirmação, disponibilidade da UART e atividade do controle |
 | Serial pronta, mas sem reconhecimento/movimento | Firmware atualizado, `--output motors` explícito e `INICIAR:1` após uma leitura abaixo de 15 cm |
 | Sem confirmação `CONFIG_OK` | Grave o novo firmware e confira se outro programa ocupa a porta |
@@ -1218,54 +981,16 @@ confira firmware, porta, ligação e alimentação. Se aparecer `ERROR:OLED`,
 a inicialização da tela falhou. Feche o monitor com `Ctrl+]` antes de repetir
 o teste com `Esp32Link`.
 
-### Recuperação autônoma e validade das decisões
+### Operação contínua
 
-O reconhecimento ao vivo tem três responsabilidades separadas:
+Sem detecção, o sistema continua em `reconhecimento_ativo` e envia parada aos
+motores após 200 ms. Somente `INICIAR:0` encerra a janela normal e muda para
+`aguardando_sensor`. A próxima leitura válida dos ultrassons abre outra janela.
 
-- O processo de inferência carrega o SSD ou YOLO e processa uma imagem por vez.
-  Ao terminar, recebe o frame mais recente; não há fila acumulada de imagens.
-- A rotina `controle-uart` é a única que abre, lê, escreve e fecha a serial.
-  Ela acompanha o sensor, atualiza a navegação e verifica a validade da decisão.
-- O ciclo principal mantém o vídeo, supervisiona o processo do modelo e tenta
-  reabrir a câmera quando a captura falha. Caixas continuam visíveis durante
-  uma falha serial; isso não significa autorização de movimento.
-
-O prazo de uma decisão começa na **captura**, não na conclusão da inferência.
-Ao vencer, o controle envia parada. Heartbeats não prolongam esse prazo.
-O limite de permanência após perder o alvo vem de `navigation.target_hold_ms`
-(1,8 s por padrão) e pode ser encurtado pela validade da imagem. O bloqueio da aproximação na faixa inferior
-continua ativo até a perda confirmada do alvo ou uma nova janela do sensor.
-
-Uma falha de confirmação, timeout, reinicialização da ESP32 ou erro de protocolo
-leva ao estado `reconectando`. O sistema solicita parada, fecha a conexão e
-repete o handshake e a configuração. As tentativas usam espera crescente,
-limitada a 30 s, sem exigir confirmação humana. Após conectar ou mudar a janela
-do sensor, somente uma imagem capturada depois dessa transição pode autorizar
-movimento. Decisões pendentes anteriores são descartadas.
-
-A seção `runtime` do `config.json` controla os prazos:
-
-| Campo | Padrão | Uso |
-|---|---:|---|
-| `result_max_age_s` | 2,5 s | Idade máxima da imagem que autoriza uma decisão; deve ser menor que 3 s |
-| `control_interval_s` | 0,05 s | Espera entre ciclos de controle, além do tempo das operações serial |
-| `inference_timeout_s` | 10 s | Reinicia o processo se uma inferência não terminar |
-| `model_start_timeout_s` | 60 s | Limite para carregar o modelo no processo separado |
-| `retry_initial_s` | 1 s | Espera inicial para nova tentativa após falha |
-| `retry_max_s` | 30 s | Limite da espera crescente entre tentativas |
-| `camera_timeout_s` | 5 s | Tempo sem frame novo antes de tentar reabrir a câmera |
-
-A janela exibe o estado do controle, incluindo `aguardando_sensor`,
-`aguardando_deteccao_recente` e `reconectando`. O programa tenta se recuperar
-enquanto estiver aberto. `q`, `Esc`, `Ctrl+C` e `--duration` continuam encerrando
-a execução. Configuração inválida e falha ao iniciar a interface são reportadas
-como erro; a recuperação não altera automaticamente o modelo, o firmware ou a
-configuração fornecida.
-
-A confirmação serial ainda tem limite de 1 s. Uma confirmação em andamento
-pode atrasar a parada solicitada pelo controle; o watchdog de 3 s permanece
-como proteção local da ESP32. Esta aplicação Python não é um controlador de
-tempo real. Não há mudança de firmware necessária para usar a recuperação.
+Não existe o comando de rearme `r`. Use o firmware deste repositório para obter
+a janela fixa de 30 s. A falta de frames ou a demora de uma inferência não
+provoca reinício automático; o controle continua processando o estado do sensor.
+Erros reais são reportados. `q`, `Esc`, `Ctrl+C` e `--duration` encerram o programa.
 
 ### Logs e acompanhamento
 
@@ -1283,7 +1008,7 @@ O timestamp usa `AAAA-MM-DD-HH-SS`, sem minutos, no fuso de São Paulo, conforme
 o formato solicitado. Sem alvo, a região é `sem_alvo` e o objeto é `nenhum`.
 `garrafas_detectadas` conta somente as detecções `bottle`; um celular não incrementa
 esse campo. `comando` mostra a decisão
-mantida, inclusive quando um reenvio é suprimido ou substituído por heartbeat.
+mantida; o controle transmite o comando real a cada 100 ms durante a janela ativa.
 
 O arquivo `logs/recognition.jsonl` guarda dados completos: timestamp UTC, sequência,
 evento, caixa, centro, confiança, `ymax`, estado da aproximação e modo de execução.
@@ -1312,7 +1037,7 @@ com pesos reais de SSD e YOLO ONNX foi verificada em processo separado,
 usando uma imagem sintética sem alvo. O modo de imagem estática também foi exercitado.
 Os testes cobrem parâmetros personalizados do JSON, independência do diretório
 de execução, descarte de resultados antigos, propriedade única da UART,
-reconexão, reinício de inferência travada e continuidade do vídeo em falhas.
+parada por erro serial, inferência lenta sem reinícios e continuidade sem frames ou detecções.
 Os testes nativos cobrem as APIs Arduino-ESP32 2.x e 3.x, os três ECHOs
 simultâneos ou sobrepostos, a ativação individual, sensores sem resposta e
 a volta do contador de microssegundos.
@@ -1326,8 +1051,8 @@ Próximas etapas, em ordem de execução:
 
 1. **Comparar SSD e YOLO na Raspberry.** Medir tempo de inferência, idade dos
    resultados e precisão nas mesmas imagens, usando o JSON registrado no log.
-2. **Validar recuperação e comunicação.** Conferir parada por decisão vencida,
-   perda de conexão, reconexão e exigência de imagem nova antes da retomada.
+2. **Validar controle e comunicação.** Conferir parada por decisão vencida,
+   perda de conexão, erro claro e exigência de nova aproximação antes da retomada.
 3. **Validar os ESCs e motores em bancada.** Conferir armamento, pulso mínimo,
    potência, rampa e correspondência entre esquerda/direita com a montagem.
 4. **Calibrar a navegação na embarcação.** Ajustar margem de histerese, linha

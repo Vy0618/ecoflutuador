@@ -17,7 +17,7 @@
       "cell phone"
     ]
   },
-  "detection_interval_ms": 300,
+  "detection_interval_ms": 100,
   "image_processing": {
     "enabled": true,
     "max_width": 640,
@@ -31,7 +31,7 @@
     "target_max_distance_px": 90,
     "target_min_iou": 0.1,
     "target_missing_frames": 3,
-    "target_hold_ms": 1800
+    "target_hold_ms": 200
   },
   "detector": "ssd_mobilenet",
   "yolo": {
@@ -45,12 +45,6 @@
     "labels_path": "models/yolo_ecoflutuador/models/classes.txt"
   },
   "runtime": {
-    "result_max_age_s": 2.5,
-    "control_interval_s": 0.05,
-    "inference_timeout_s": 10.0,
-    "model_start_timeout_s": 60.0,
-    "retry_initial_s": 1.0,
-    "retry_max_s": 30.0,
-    "camera_timeout_s": 5.0
+    "control_interval_s": 0.02
   }
 }

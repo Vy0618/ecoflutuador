@@ -100,7 +100,9 @@ class Esp32Link:
             if reply.startswith("ERROR:"):
                 raise RuntimeError(f"ESP32: {reply}")
             if reply == "TIMEOUT:s":
-                raise RuntimeError("ESP32 parou por falta de comandos recentes")
+                self.last_command = "s"
+                self._record(evento="watchdog_parou_motores", comando="s")
+                continue
             if reply in ("READY", "ARMING", "CONFIG_REQUIRED") and expected not in ("READY", "CONFIG_REQUIRED") and self.last_command is not None:
                 raise RuntimeError("ESP32 reiniciou durante o reconhecimento")
         if expected is not None:

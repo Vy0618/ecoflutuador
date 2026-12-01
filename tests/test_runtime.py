@@ -45,8 +45,9 @@ class RuntimeTests(unittest.TestCase):
         self.worker.poll.side_effect = lambda: InferenceResult(
             1, time.monotonic(), time.monotonic(), 640, 480,
             [Detection("bottle", .9, (20, 20, 60, 60))], 10)
-        self.run_live()
-        self.assertGreater(self.gui["imshow"].call_count, 1)
+        with self.assertRaisesRegex(RuntimeError, "Falha na comunicacao serial"):
+            self.run_live()
+        self.assertGreaterEqual(self.gui["imshow"].call_count, 1)
         events = [c.kwargs for c in self.log.record.call_args_list]
         self.assertTrue(any(e.get("evento") == "serial_falha" for e in events))
         self.assertFalse(any(e.get("evento") == "inferencia_concluida" for e in events))
@@ -74,18 +75,13 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(annotate.call_count)
         self.assertTrue(all(not call.args[1] for call in annotate.call_args_list))
 
-    def test_camera_reopens_after_read_error(self):
-        self.args.duration = .2
-        self.args.display = False
-        self.config["runtime"].update(retry_initial_s=.01, retry_max_s=.02)
-        self.camera.latest.side_effect = [RuntimeError("camera perdida")] + [
-            (i, time.monotonic(), self.frame) for i in range(30)]
-        self.run_live()
-        self.assertGreaterEqual(self.camera.close.call_count, 2)
-        events = [c.kwargs.get("evento") for c in self.log.record.call_args_list]
-        self.assertIn("camera_falha", events)
-        self.assertGreaterEqual(events.count("camera_conectada"), 2)
-        self.gui["imshow"].assert_not_called()
+    def test_no_camera_frame_keeps_loop_alive(self):
+        self.camera.latest.side_effect = None
+        self.camera.latest.return_value = None
+        self.run_live(serial_effect=FakeSerial(iniciar=True))
+        self.worker.submit.assert_not_called()
+        self.assertGreater(self.camera.latest.call_count, 1)
+        self.camera.close.assert_called_once()
 
     def test_shutdown_failure_still_closes_worker_and_camera(self):
         control = Mock()

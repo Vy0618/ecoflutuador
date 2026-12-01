@@ -78,28 +78,20 @@ class InferenceWorkerTests(unittest.TestCase):
         result = self.wait_for(worker, lambda result: result is not None)
         self.assertEqual(result.sequence, 20)
 
-    def test_stalled_process_is_terminated_and_restarted(self):
+    def test_slow_process_is_not_restarted_by_timeout(self):
         with tempfile.TemporaryDirectory() as folder:
             worker = self.make_worker(hang_once, Path(folder) / "first")
             self.wait_for(worker, lambda _: worker.ready)
-            old_process = worker.process
-            old_pid = old_process.pid
+            pid = worker.process.pid
             worker.submit((1, time.monotonic(), np.zeros((10, 10, 3), dtype=np.uint8)))
-            self.wait_for(worker, lambda _: worker.ready and worker.process.pid != old_pid)
-            self.assertTrue(worker.submit((2, time.monotonic(), np.zeros((10, 10, 3), dtype=np.uint8))))
-            self.assertEqual(self.wait_for(worker, lambda r: r is not None).sequence, 2)
-            self.assertTrue(any(c.kwargs.get("evento") == "inferencia_falha"
-                                for c in worker.log.record.call_args_list))
-            worker.close()
-            self.assertIsNone(worker.process)
+            for _ in range(40):
+                self.assertIsNone(worker.poll())
+                time.sleep(.01)
+            self.assertEqual(worker.process.pid, pid)
+            self.assertTrue(worker.busy)
 
-    def test_initialization_error_recovers_without_user_action(self):
+    def test_model_error_is_reported_without_retry_loop(self):
         with tempfile.TemporaryDirectory() as folder:
             worker = self.make_worker(fail_once, Path(folder) / "first")
-            self.wait_for(worker, lambda _: worker.ready)
-            errors = [c.kwargs for c in worker.log.record.call_args_list
-                      if c.kwargs.get("evento") == "inferencia_falha"]
-            self.assertTrue(errors)
-            worker.close()
-            self.assertIsNone(worker.poll())
-            self.assertFalse(worker.submit((1, time.monotonic(), np.zeros((2, 2, 3)))))
+            with self.assertRaisesRegex(RuntimeError, "falha simulada"):
+                self.wait_for(worker, lambda _: worker.ready)

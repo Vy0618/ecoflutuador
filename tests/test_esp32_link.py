@@ -330,7 +330,7 @@ class Esp32LinkTests(unittest.TestCase):
             link.close()
 
     def test_reset_and_firmware_timeout_stop_and_abort_communication(self):
-        for reply in (b"READY\n", b"ARMING\n", b"CONFIG_REQUIRED\n", b"TIMEOUT:s\n", b"ERROR:PWM\n"):
+        for reply in (b"READY\n", b"ARMING\n", b"CONFIG_REQUIRED\n", b"ERROR:PWM\n"):
             with self.subTest(reply=reply), patch("serial.Serial", return_value=FakeSerial()) as serial_class:
                 device = serial_class.return_value
                 link = Esp32Link("test-port")

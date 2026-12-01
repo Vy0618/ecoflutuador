@@ -1,16 +1,11 @@
 """Acompanhamento de um alvo e decisao de aproximacao e parada."""
 from dataclasses import dataclass
-import time
 
 from .detection.types import Detection
 from .regions import match_target, regions_for_frame, target_order, valid_targets
 
 
 COMMANDS = {"esquerda": "d", "baixo": "s", "meio": "w", "direita": "a"}
-# Milissegundos desde a primeira perda do alvo; 0 desativa a permanencia.
-COMMAND_HOLD_MS = 1800
-
-
 @dataclass(frozen=True)
 class NavigationResult:
     region: str | None
@@ -24,20 +19,18 @@ class NavigationResult:
 class Navigation:
     def __init__(self, bottom_zone_ratio=0.8, horizontal_hysteresis_ratio=.03,
                  target_max_distance_px=90, target_min_iou=.1, target_missing_frames=3,
-                 allowed_classes=("bottle",), target_hold_ms=None):
+                 allowed_classes=("bottle",)):
         self.allowed_classes = set(allowed_classes)
         self.bottom_zone_ratio = bottom_zone_ratio
         self.horizontal_hysteresis_ratio = horizontal_hysteresis_ratio
         self.target_max_distance_px = target_max_distance_px
         self.target_min_iou = target_min_iou
         self.target_missing_frames = target_missing_frames
-        self.target_hold_ms = COMMAND_HOLD_MS if target_hold_ms is None else target_hold_ms
         self.previous_command = None
         self.target = None
         self.missing_frames = 0
         self.horizontal_region = None
         self.approach_complete = False
-        self.loss_started_at = None
 
     def _result(self, region, command, selected, state):
         result = NavigationResult(region, command, selected, command != self.previous_command,
@@ -80,22 +73,14 @@ class Navigation:
             state = "alvo_perdido" if self.target is not None else "sem_alvo"
             if self.target is not None:
                 self.missing_frames += 1
-                if self.previous_command in ("a", "w", "d"):
-                    if self.loss_started_at is None:
-                        self.loss_started_at = time.monotonic()
-                    if (time.monotonic() - self.loss_started_at) * 1000 < self.target_hold_ms:
-                        return self._result(self.horizontal_region, self.previous_command, None,
-                                            "alvo_temporariamente_perdido")
                 if self.missing_frames >= self.target_missing_frames:
                     self.target = None
                     self.missing_frames = 0
                     self.approach_complete = False
                     self.horizontal_region = None
-                    self.loss_started_at = None
             return self._result(None, "s", None, state)
 
         self.target = selected
-        self.loss_started_at = None
         self.missing_frames = 0
         region = "baixo" if selected.centroid[1] >= regions.line_y else self._horizontal(selected.centroid[0], regions)
         if region == "baixo":
@@ -105,7 +90,6 @@ class Navigation:
         return self._result(region, COMMANDS[region], selected, "aproximando")
 
     def stop(self):
-        self.loss_started_at = None
         return self._result(None, "s", None, "parado")
 
 

@@ -97,8 +97,8 @@ acessada com expressões como `config["camera"]["fps"]`.
 
 Os valores atuais incluem câmera 640×480, limite de entrega de 30 FPS, entrada
 SSD 320×320, confiança mínima 0,45, classes `bottle` e `cell phone` e intervalo de inferência
-300 ms. São parâmetros distintos: 30 FPS descreve o limite de entrega das
-imagens; 300 ms permite aproximadamente 3,3 inferências por segundo quando o
+100 ms. São parâmetros distintos: 30 FPS descreve o limite de entrega das
+imagens; 100 ms permite aproximadamente 10 inferências por segundo quando o
 processamento acompanha esse ritmo.
 
 `bottom_zone_ratio=0.8` coloca a linha inferior em 80% da altura. Com altura
@@ -404,15 +404,17 @@ A função calcula as regiões e valida os candidatos. Na seleção inicial, usa
 a maior caixa conforme a chave de desempate. Nas atualizações seguintes, tenta
 associar uma caixa ao alvo anterior.
 
-Se não encontrar associação, inicia `loss_started_at` na primeira perda e mantém
-o último movimento por `navigation.target_hold_ms` milissegundos, configurado
-em `config.json` (1800 por padrão).
-O instante é medido com `time.monotonic()`. Ausências consecutivas não reiniciam
-o prazo; reencontrar o alvo zera a contagem para uma perda futura. Sem movimento anterior ou
-com o prazo vencido, devolve `s`. Durante uma perda breve, a referência continua
-guardada. Ao vencer a permanência e atingir o limite de ausências,
-limpa o alvo, a histerese e o estado de aproximação encerrada. Um novo alvo pode
-ser escolhido na atualização seguinte.
+Se não encontrar associação, retorna `s` e incrementa `missing_frames`.
+Ao atingir o limite de ausências, limpa a referência do alvo e a aproximação.
+A navegação trata somente geometria e associação; não possui temporizador.
+
+O `AutonomousControl` mantém o último comando por 200 ms desde a conclusão da
+última detecção real. Resultados vazios ou repetidos não renovam esse prazo.
+Ao vencer, para somente os motores; o reconhecimento continua na janela fixa
+de 30 segundos controlada pela ESP32. O controle envia o comando atual com
+`force=True` a cada 100 ms, sem depender da otimização de heartbeat descrita
+na API serial abaixo. `TIMEOUT:s` registra parada, sem encerrar o programa.
+Não há rearme `r`, renovação da janela por movimentos nem supervisor de reinícios.
 
 Se houver associação, atualiza o alvo e zera o contador de ausências. Depois
 verifica `selected.centroid[1]`, o centro vertical. Se ele alcançou a linha inferior, marca
@@ -1040,11 +1042,10 @@ distancias[sensor] = duracao * 0.0343f / 2.0f;
 `distancia` guarda a menor leitura válida entre os três sensores. Quando a
 ativação por ultrassônico está habilitada e a saída configurada,
 uma duração positiva com distância abaixo de 15 cm em qualquer sensor inicia
-uma janela fixa de 30 segundos e envia `INICIAR:1`. Leituras próximas e heartbeats não reiniciam
-esse prazo enquanto a janela está aberta. Sem eco, a leitura não ativa uma
-janela. Ao expirar, aplica parada e envia `INICIAR:0` antes de interpretar as
-letras recebidas. Uma nova leitura próxima pode iniciar outra janela; não há
-exigência de retirar o objeto do sensor entre elas.
+uma janela e envia `INICIAR:1`. Comandos válidos renovam o limite de 30 s da
+janela; leituras próximas sozinhas não renovam esse prazo. Sem eco, a leitura
+não ativa a janela. Quando o Python envia `r` após perder o alvo, a ESP32 para,
+envia `INICIAR:0` e só aceita outra aproximação depois de registrar afastamento.
 
 Sem ultrassônico, `iniciar` permanece verdadeiro e não há esse limite de
 30 segundos. O watchdog de comunicação continua funcionando nos dois casos.

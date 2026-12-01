@@ -1,5 +1,6 @@
-"""Unico proprietario da UART: navegacao, validade e recuperacao autonoma."""
+"""Unico escritor da UART: ultima deteccao real e envio periodico."""
 from threading import Event, Lock, Thread
+from dataclasses import replace
 import time
 
 from .esp32_link import Esp32Link
@@ -7,15 +8,19 @@ from .navigation import Navigation, record_navigation
 
 
 class AutonomousControl:
+    SEND_INTERVAL_S = 0.1  # Menor que o watchdog de 3 s do firmware.
+
     def __init__(self, config, log, port=None, output="motors", ultrasonic=None,
                  link_factory=Esp32Link, clock=time.monotonic):
         self.config, self.log = config, log
         self.port, self.output, self.ultrasonic = port, output, ultrasonic
         self.link_factory, self.clock = link_factory, clock
         self.settings = config["runtime"]
+        self.target_valid_s = config["navigation"]["target_hold_ms"] / 1000
         self.navigation_settings = {**config["navigation"],
             "bottom_zone_ratio": config["display"]["bottom_zone_ratio"],
             "allowed_classes": config[config["detector"]]["detection_types"]}
+        self.navigation_settings.pop("target_hold_ms", None)
         self.navigation = Navigation(**self.navigation_settings)
         self.result = self.navigation.stop()
         self.lock = Lock()
@@ -29,10 +34,10 @@ class AutonomousControl:
         self.state = None
         self.valid_after = self.clock()
         self.valid_until = 0.0
-        self.next_connect = 0.0
-        self.retry_delay = self.settings["retry_initial_s"]
-        self.connected_at = 0.0
         self.last_capture = -1.0
+        self.last_detection_at = None
+        self.last_valid_command = "s"
+        self.next_send = 0.0
         self.detections = []
         self.shutdown_error = None
 
@@ -64,39 +69,44 @@ class AutonomousControl:
         self.navigation = Navigation(**self.navigation_settings)
         self.result = self.navigation.stop()
         self.detections = []
-        self.valid_after = now
+        self.last_detection_at = None
+        self.last_valid_command = "s"
         self.valid_until = 0.0
+        self.next_send = 0.0
         with self.lock:
+            self.valid_after = now
             self.recognition_epoch += 1
-            self.recognition_enabled = False if self.port else True
+            self.recognition_enabled = not bool(self.port)
             self.pending = None
 
-    def _disconnect(self, error):
-        now = self.clock()
-        self._reset(now)
-        self.log.record(evento="serial_falha", mensagem=f"{type(error).__name__}: {error}",
-                        nova_tentativa_s=self.retry_delay)
+    def _serial_error(self, error):
+        self.shutdown_error = f"{type(error).__name__}: {error}"
+        self.log.record(evento="serial_falha", mensagem=self.shutdown_error)
         if self.link:
             try:
                 self.link.close()
             except Exception as stop_error:
                 self.log.record(evento="serial_parada_nao_confirmada", mensagem=str(stop_error))
             self.link = None
-        self.next_connect = self.clock() + self.retry_delay
-        self.retry_delay = min(self.settings["retry_max_s"], self.retry_delay * 2)
-        self._state("reconectando")
+        self._reset(self.clock())
+        self._state("erro_serial")
+        self.stopped.set()
+
+    def _expire_target(self):
+        self.log.record(evento="perda_temporaria", comando="s")
+        self.last_detection_at = None
+        self.last_valid_command = "s"
+        self.valid_until = 0.0
+        self.next_send = 0.0
+        self.result = self.navigation.stop()
+        self.detections = []
 
     def tick(self):
-        now = self.clock()
         if self.port and self.link is None:
-            if now < self.next_connect:
-                self._state("reconectando")
-                return
             self._state("conectando")
             self.link = self.link_factory(self.port, output=self.output,
                                           ultrasonic=self.ultrasonic, observer=self.log.record)
-            self.connected_at = self.clock()
-            self._reset(self.connected_at)
+            self._reset(self.clock())
             self.log.record(evento="serial_conectada", porta=self.port, saida=self.output)
         if self.link:
             self.link.poll()
@@ -105,60 +115,57 @@ class AutonomousControl:
                 self.link.activation_changed = False
                 self.link.send("s", force=True)
             if not self.link.iniciar:
-                self.link.send("s")
                 self._state("aguardando_sensor")
                 return
-            if self.clock() - self.connected_at >= self.settings["retry_max_s"]:
-                self.retry_delay = self.settings["retry_initial_s"]
         now = self.clock()
         with self.lock:
             packet, self.pending = self.pending, None
         if packet is not None:
-            age = now - packet.captured_at
             if (packet.captured_at < self.valid_after or packet.captured_at <= self.last_capture
-                    or age < 0 or age >= self.settings["result_max_age_s"]):
+                    or packet.completed_at > now):
                 self.log.record(evento="deteccao_descartada", sequencia=packet.sequence,
-                                idade_ms=age * 1000, inferencia_ms=packet.inference_ms, motivo="antiga_ou_anterior_a_reativacao")
+                                motivo="imagem_repetida_ou_de_outra_janela")
             else:
                 self.last_capture = packet.captured_at
-                self.valid_until = packet.captured_at + self.settings["result_max_age_s"]
                 self.detections = packet.detections
+                completed_before = self.navigation.approach_complete
                 self.result = self.navigation.update(packet.detections, packet.width, packet.height)
-                # Perda de alvo nao renova indefinidamente a ultima decisao de movimento.
-                if self.result.state == "alvo_temporariamente_perdido":
-                    self.valid_until = min(self.valid_until,
-                                           self.navigation.loss_started_at + self.navigation.target_hold_ms / 1000)
+                if self.result.approach_complete and not completed_before:
+                    self.log.record(evento="objeto_detectado", comando="s",
+                                    objeto=self.result.selected.class_name)
+                if self.result.selected is None and now < self.valid_until:
+                    self.result = replace(self.result, command=self.last_valid_command,
+                                          region=self.navigation.horizontal_region,
+                                          state="alvo_temporariamente_perdido")
                 record_navigation(self.log, self.result, packet.detections,
                                   mode="serial" if self.port else "terminal")
-                self.log.record(evento="latencia_deteccao", sequencia=packet.sequence,
-                                inferencia_ms=packet.inference_ms, idade_ms=age * 1000)
+                if self.result.selected is not None:
+                    self.last_detection_at = packet.completed_at
+                    self.valid_until = packet.completed_at + self.target_valid_s
+                    if self.last_valid_command != self.result.command:
+                        self.next_send = 0.0
+                    self.last_valid_command = self.result.command
+                    self.log.record(evento="alvo_valido", sequencia=packet.sequence,
+                                    comando=self.last_valid_command, valido_ate=self.valid_until)
         now = self.clock()
-        if now >= self.valid_until:
-            self.result = self.navigation.stop()
-            self.detections = []
-            state = "aguardando_deteccao_recente"
-        else:
-            state = self.result.state
-        if self.link:
-            self.link.send(self.result.command, valid_until=self.valid_until)
-            # O sensor pode ter mudado enquanto a confirmacao estava em transito.
-            if self.link.activation_changed:
-                self._reset(self.clock())
-                self.link.activation_changed = False
-                state = "aguardando_deteccao_recente" if self.link.iniciar else "aguardando_sensor"
-            elif self.clock() >= self.valid_until and self.result.command != "s":
-                self.result = self.navigation.stop()
-                self.detections = []
-                self.link.send("s", force=True)
-                state = "aguardando_deteccao_recente"
-        self._state(state)
+        if self.last_detection_at is not None and now >= self.valid_until:
+            self._expire_target()
+        if self.link and now >= self.next_send:
+            self.link.send(self.last_valid_command, force=True, valid_until=self.valid_until)
+            self.next_send = now + self.SEND_INTERVAL_S
+            if self.clock() >= self.valid_until:
+                if self.last_detection_at is not None:
+                    self._expire_target()
+                    self.link.send("s", force=True)
+        self._state("reconhecimento_ativo")
 
     def step(self):
-        """Um ciclo com recuperacao; tambem permite testes sem depender de threads."""
+        if self.stopped.is_set():
+            return
         try:
             self.tick()
         except Exception as error:
-            self._disconnect(error)
+            self._serial_error(error)
 
     def _run(self):
         try:
@@ -170,18 +177,17 @@ class AutonomousControl:
                 try:
                     self.link.close()
                 except Exception as error:
-                    self.shutdown_error = str(error)
+                    self.shutdown_error = self.shutdown_error or str(error)
                     self.log.record(evento="serial_parada_nao_confirmada", mensagem=str(error))
                 self.link = None
             self.result = self.navigation.stop()
-            self._state("encerrado")
+            self._state("erro_serial" if self.shutdown_error else "encerrado")
 
     def close(self):
         self.stopped.set()
         if self.thread:
-            # Handshake e ACK possuem limites; a porta e fechada pelo seu proprietario.
             self.thread.join(timeout=2 * Esp32Link.READY_TIMEOUT + 5 * Esp32Link.ACK_TIMEOUT + 3)
             if self.thread.is_alive():
                 raise RuntimeError("Controle serial nao encerrou dentro do prazo")
         if self.shutdown_error:
-            raise RuntimeError(f"Parada final nao confirmada: {self.shutdown_error}")
+            raise RuntimeError(f"Falha na comunicacao serial: {self.shutdown_error}")

@@ -58,7 +58,7 @@ def annotate(frame, detections, bottom_zone_ratio=0.8, navigation=None):
         for ink, thickness in (((0, 0, 0), 3), (color, 1)):
             cv2.putText(image, status, position, cv2.FONT_HERSHEY_SIMPLEX, scale, ink, thickness, cv2.LINE_AA)
         if navigation.approach_complete:
-            cv2.putText(image, "APROXIMACAO ENCERRADA", (8, height - 32),
+            cv2.putText(image, "OBJETIVO DETECTADO", (8, height - 32),
                         cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
     return image
 
@@ -120,6 +120,7 @@ def main():
         bottom_zone_ratio = config["display"]["bottom_zone_ratio"]
         navigation_settings = {**config["navigation"], "bottom_zone_ratio": bottom_zone_ratio,
                                "allowed_classes": config[config["detector"]]["detection_types"]}
+        navigation_settings.pop("target_hold_ms", None)
         navigation = Navigation(**navigation_settings)
         log = CommandLog(args.log_file)
         log.record(evento="configuracao", arquivo=str(args.config.resolve()),
