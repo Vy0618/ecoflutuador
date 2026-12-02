@@ -56,7 +56,7 @@ class ProtocolTests(unittest.TestCase):
         return self.link.gate.activation_id
 
     def test_startup_requires_correct_configuration_and_ready(self):
-        self.assertEqual(self.options, (("test", 115200), {"timeout": 0, "write_timeout": .1}))
+        self.assertEqual(self.options, (("test", 115200), {"timeout": 0, "write_timeout": .1, "exclusive": True}))
         self.assertEqual(self.transport.tx, [b"s\n", b"CONFIG:MOTORES:1\n"])
         self.receive(b"READY\nINICIAR:1\n")
         self.assertFalse(self.link.ready)
@@ -68,6 +68,26 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(self.link.gate.recognition_enabled)
         self.receive(b"INICIAR:1\n")
         self.assertTrue(self.link.gate.recognition_enabled)
+
+    def test_port_excludes_second_instance_and_can_be_reopened(self):
+        import os
+        import pty
+        import serial
+        master, slave = pty.openpty()
+        port = os.ttyname(slave)
+        first = None
+        try:
+            first = SerialProtocol(port)
+            with self.assertRaises(serial.SerialException):
+                SerialProtocol(port)
+            first.close()
+            second = SerialProtocol(port)
+            second.close()
+        finally:
+            if first is not None:
+                first.close()
+            os.close(master)
+            os.close(slave)
 
     def test_fragmented_and_combined_lines(self):
         self.receive(b"CONFIG_OK:MOTO")

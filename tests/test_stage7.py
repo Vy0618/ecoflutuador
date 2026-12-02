@@ -73,14 +73,14 @@ class ControlTests(unittest.TestCase):
         self.control.accept(self.result([bottle(100)]))
         self.control.step()
         self.assertEqual(self.transport.tx[-1], b'd\n')
-        self.now = 1.15
+        self.now = 1.8
         self.control.accept(self.result([]))
         self.control.step()
         self.assertEqual(self.control.command, 'd')
-        self.now = 1.199
+        self.now = 1.999
         self.control.step()
         self.assertEqual(self.control.command, 'd')
-        self.now = 1.201
+        self.now = 2.001
         self.control.step()
         self.assertEqual(self.transport.tx[-1], b's\n')
         self.assertTrue(self.link.gate.recognition_enabled)
@@ -91,7 +91,7 @@ class ControlTests(unittest.TestCase):
     def test_repeated_result_does_not_renew_and_empty_window_continues(self):
         result = self.result([bottle(320)])
         self.control.accept(result)
-        for _ in range(50):
+        for _ in range(60):
             self.now += .02
             self.control.accept(result)
             self.control.step()
@@ -129,6 +129,15 @@ class ControlTests(unittest.TestCase):
         self.now += .05
         self.assertFalse(self.control.accept(self.result([bottle(320, 390)])))
         self.assertTrue(self.link.gate.recognition_enabled)
+
+    def test_slow_inference_cannot_rejuvenate_old_image(self):
+        result = self.result([bottle(320)])
+        self.now += 1.1
+        from dataclasses import replace
+        self.control.accept(replace(result, completed_at=self.now))
+        self.control.step()
+        self.assertEqual(self.control.command, 's')
+        self.assertNotIn(b'w\n', self.transport.tx)
 
     def test_deadline_rechecked_after_serial_poll(self):
         original_poll = self.link.poll

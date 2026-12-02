@@ -44,6 +44,12 @@ class Coordinator:
                 or result.frame.sequence <= self._last_result):
             return False
         self._last_result = result.frame.sequence
+        # Resultado recém-concluído pode ter vindo de uma imagem já obsoleta.
+        hold = self.config['navigation']['target_hold_ms'] / 1000
+        if not result.frame.captured_at <= result.completed_at <= self.clock():
+            return False
+        if self.clock() - result.frame.captured_at >= hold:
+            return False
         deadline = result.completed_at + self.config['navigation']['target_hold_ms'] / 1000
         if result.completed_at > self.clock() or deadline <= self.clock():
             return False
@@ -102,6 +108,7 @@ def run(config, *, duration=None, link_factory=SerialProtocol, camera_factory=Ca
     started = clock()
     previous = None
     window_shown = False
+    next_display = 0.0
     # Fecha a UART (e solicita parada) antes de aguardar a câmera encerrar.
     with ExitStack() as cleanup:
         if cv2 is not None:
@@ -123,7 +130,8 @@ def run(config, *, duration=None, link_factory=SerialProtocol, camera_factory=Ca
                 report(f"{'Pronto' if snapshot.ready else 'Configurando ESP32'} | "
                        f"{snapshot.state} | janela {snapshot.activation_id}")
                 previous = status
-            if cv2 is not None:
+            if cv2 is not None and clock() >= next_display:
+                next_display = clock() + .1
                 if window_shown and cv2.getWindowProperty("EcoFlutuador", cv2.WND_PROP_VISIBLE) < 1:
                     break
                 if snapshot.preview is not None:

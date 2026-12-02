@@ -1,5 +1,9 @@
 # Nova versão — contexto e contrato de implementação
 
+> Revisão posterior: retenção alterada para **1 segundo**. Referências a 200 ms
+> abaixo são históricas. A suíte atual possui 46 testes; consulte
+> [REVISAO_ATUAL.md](REVISAO_ATUAL.md) para correções e limitações.
+
 ## Passo 2: dois estados operacionais
 
 | Estado | Inferência | Motores | Transição |

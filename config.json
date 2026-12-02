@@ -20,7 +20,7 @@
   },
   "detection_interval_ms": 100,
   "navigation": {
-    "target_hold_ms": 200,
+    "target_hold_ms": 1000,
     "target_max_distance_px": 90,
     "target_missing_frames": 3,
     "horizontal_hysteresis_ratio": 0.03

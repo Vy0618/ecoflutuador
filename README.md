@@ -130,7 +130,7 @@ A porta de gravação USB é diferente da UART usada durante a operação. Para 
 python scripts/test_new_version.py
 ```
 
-A simulação do firmware requer `g++`. Os testes antigos restantes no diretório `tests/` não foram migrados para a nova arquitetura.
+A simulação do firmware requer `g++`. Os testes históricos estão preservados em `tests/legacy/`, fora da descoberta padrão.
 
 ## 5. Funcionamento atual
 
@@ -141,7 +141,7 @@ flowchart TD
     C --> D[Modelo selecionado detecta o alvo]
     D --> E{Resultado}
     E -->|Alvo acima da linha inferior| F[Calcular direção pela posição da caixa]
-    E -->|Perda do alvo| G[Manter último comando até 200 ms desde a última detecção]
+    E -->|Perda do alvo| G[Manter último comando até 1 segundo desde a última detecção]
     G -->|Prazo vencido| H[Parar somente os motores]
     E -->|Centro alcançou a linha inferior| I[Registrar chegada e solicitar parada]
     F --> J{Janela de 30 segundos terminou?}
@@ -157,7 +157,7 @@ flowchart TD
 | Câmera | Captura em thread própria; guarda somente o frame mais recente |
 | Inferência | Um processo, um modelo e uma imagem em processamento por vez |
 | Navegação | Seleciona inicialmente a maior caixa e acompanha o alvo pela proximidade do centro |
-| Controle Python | Aplica os 200 ms e mantém um único responsável pela UART |
+| Controle Python | Aplica os 1 segundo e mantém um único responsável pela UART |
 
 A câmera pode mostrar vídeo enquanto aguarda o sensor, mas a inferência só começa após autorização. O modelo carrega na primeira janela e permanece carregado entre ativações. Resultados de janelas anteriores são descartados.
 
@@ -174,10 +174,12 @@ A linha inferior fica em **80% da altura**. Quando o centro da caixa a alcança,
 
 A ESP32 não prolonga a janela por receber movimentos ou novas leituras. Ao terminar os 30 segundos, para e aguarda outra leitura válida; o objeto pode continuar próximo. O Python não cria um segundo temporizador para essa janela.
 
-A falta de detecção não encerra o reconhecimento. O controle solicita ciclos de 20 ms e reenvia comandos a cada 100 ms, sem esperar `CMD_OK`. Resultados repetidos ou vazios não renovam os 200 ms. O watchdog da ESP32 para os motores após três segundos sem comando válido, sem cancelar a janela.
+A falta de detecção não encerra o reconhecimento. O controle solicita ciclos de 20 ms e reenvia comandos a cada 100 ms, sem esperar `CMD_OK`. Resultados repetidos ou vazios não renovam os 1 segundo. O watchdog da ESP32 para os motores após três segundos sem comando válido, sem cancelar a janela.
 
-Os tempos dependem do processamento e da comunicação: inferências com intervalos maiores que 200 ms podem provocar pausas entre resultados. Erros explícitos de câmera, modelo, configuração ou UART são apresentados com solicitação de parada.
+Os tempos dependem do processamento e da comunicação: inferências com intervalos maiores que 1 segundo podem provocar pausas entre resultados. Erros explícitos de câmera, modelo, configuração ou UART são apresentados com solicitação de parada.
 
 **Estado da validação:** ambos os modelos executaram em CPU com imagem sintética; os testes de software passaram e o firmware compilou nos perfis UART2 e USB. O comportamento físico e a precisão em ambiente marítimo ainda precisam ser verificados. O histórico da reconstrução está em [NOVA_VERSAO.md](docs/NOVA_VERSAO.md).
 
-O [relatório de validação e roteiro físico](docs/VALIDACAO_NOVA_VERSAO.md) registra os 44 testes aprovados e os critérios para conferir o protótipo.
+O [relatório de validação e roteiro físico](docs/VALIDACAO_NOVA_VERSAO.md) registra a validação anterior e o roteiro físico e os critérios para conferir o protótipo.
+
+A [revisão atual de arquitetura e temporização](docs/REVISAO_ATUAL.md) registra as correções e a retenção de um segundo.

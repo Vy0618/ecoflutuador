@@ -1,5 +1,9 @@
 # Validação e entrega — passos 9 e 10
 
+> Revisão posterior: retenção alterada para **1 segundo**. Referências a 200 ms
+> abaixo são históricas. A suíte atual possui 46 testes; consulte
+> [REVISAO_ATUAL.md](REVISAO_ATUAL.md) para correções e limitações.
+
 ## Resultado do passo 9
 
 Verificação realizada em 1 de dezembro de 2026, no ambiente de desenvolvimento.

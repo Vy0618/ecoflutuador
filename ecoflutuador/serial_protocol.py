@@ -30,7 +30,7 @@ class SerialProtocol:
         self._buffer = bytearray()
         self._discarding = False
         self._configuration = f"{'MOTORES' if output == 'motors' else 'OLED'}:1"
-        self._connection = serial_factory(port, self.BAUD, timeout=0, write_timeout=.1)
+        self._connection = serial_factory(port, self.BAUD, timeout=0, write_timeout=.1, exclusive=True)
         self._deadline = clock() + self.STARTUP_TIMEOUT_S
         try:
             self._connection.reset_input_buffer()

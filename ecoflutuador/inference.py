@@ -1,5 +1,5 @@
 """Um processo, uma imagem em processamento, sem supervisor de reinícios."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import multiprocessing as mp
 from queue import Empty, Full
 import time
@@ -18,12 +18,14 @@ class Result:
 
 def inference_process(config, requests, responses):
     try:
+        import cv2
+        cv2.setNumThreads(1)  # Não disputar todos os núcleos com o controle.
         detector = create_detector(config)
         responses.put(('ready', None))
         while True:
             activation_id, frame = requests.get()
             detections = detector.detect(frame.image)
-            responses.put(('result', Result(activation_id, frame, time.monotonic(), detections)))
+            responses.put(('result', Result(activation_id, replace(frame, image=None), time.monotonic(), detections)))
     except Exception as error:
         responses.put(('error', f'{type(error).__name__}: {error}'))
 
@@ -35,6 +37,7 @@ class InferenceWorker:
         self.ready = self.busy = False
         self.next_submit = 0.0
         self.last_frame = None
+        self._submitted_frame = None
         self.closed = False
 
     def start(self):
@@ -58,7 +61,8 @@ class InferenceWorker:
                     self.ready = True
                 elif kind == 'result':
                     self.busy = False
-                    result = payload
+                    result = replace(payload, frame=self._submitted_frame)
+                    self._submitted_frame = None
                 elif kind == 'error':
                     raise RuntimeError(f'Falha do modelo: {payload}')
         except Empty:
@@ -76,6 +80,7 @@ class InferenceWorker:
             self.requests.put_nowait((activation_id, frame))
         except Full:
             return False
+        self._submitted_frame = frame
         self.busy = True
         self.last_frame = frame.sequence
         self.next_submit = now + self.config['detection_interval_ms'] / 1000
