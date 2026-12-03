@@ -117,13 +117,20 @@ def run(config, *, duration=None, link_factory=SerialProtocol, camera_factory=Ca
         cleanup.callback(recognition.close)
         camera = camera_factory(config["camera"])
         cleanup.callback(camera.close)
-        link = link_factory(config["serial"]["port"], output=config["serial"]["output"])
-        cleanup.callback(link.close)
-        coordinator = Coordinator(config, link, camera, clock=clock)
+        recognition_only = config["serial"]["output"] == "none"
+        coordinator = None
+        if not recognition_only:
+            link = link_factory(config["serial"]["port"], output=config["serial"]["output"])
+            cleanup.callback(link.close)
+            coordinator = Coordinator(config, link, camera, clock=clock)
         while duration is None or clock() - started < duration:
-            snapshot = coordinator.step()
+            if recognition_only:
+                preview = camera.latest()
+                snapshot = Snapshot("reconhecimento_ativo", True, 1, preview, preview)
+            else:
+                snapshot = coordinator.step()
             result = recognition.step(snapshot)
-            if coordinator.accept(result):
+            if coordinator is not None and coordinator.accept(result):
                 report("Objetivo detectado: centro da caixa alcançou a linha inferior; parada solicitada.")
             status = (snapshot.ready, snapshot.state, snapshot.activation_id)
             if status != previous:
@@ -153,9 +160,11 @@ def run(config, *, duration=None, link_factory=SerialProtocol, camera_factory=Ca
                     for x in (width // 3, width * 2 // 3):
                         cv2.line(image, (x, 0), (x, bottom), (255, 180, 0), 1)
                     cv2.line(image, (0, bottom), (width - 1, bottom), (0, 0, 255), 2)
-                    cv2.putText(image, f"{config['detector']} | comando: {coordinator.command}", (10, 50),
+                    label = (f"{config['detector']} | sem saídas" if recognition_only else
+                             f"{config['detector']} | comando: {coordinator.command}")
+                    cv2.putText(image, label, (10, 50),
                                 cv2.FONT_HERSHEY_SIMPLEX, .45, (0, 255, 255), 1)
-                    if coordinator.navigation.arrived:
+                    if coordinator is not None and coordinator.navigation.arrived:
                         cv2.putText(image, "OBJETIVO DETECTADO", (10, 75), cv2.FONT_HERSHEY_SIMPLEX,
                                     .6, (0, 255, 0), 2)
                     cv2.imshow("EcoFlutuador", image)

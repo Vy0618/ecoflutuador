@@ -137,6 +137,28 @@ class CoordinationTests(unittest.TestCase):
         self.assertTrue(self.transport.closed)
         self.assertEqual(self.transport.tx[-1], b's\n')
 
+    def test_recognition_only_runs_without_serial_or_navigation(self):
+        config = load_config(output='none', display=False)
+        frame = Frame(1, self.now, object())
+        self.camera.latest.return_value = frame
+        serial = Mock(side_effect=AssertionError('Serial must not open'))
+
+        def sleep(seconds):
+            self.now += seconds
+
+        with patch('ecoflutuador.runtime.Recognition') as recognition, patch(
+                'ecoflutuador.runtime.Coordinator', side_effect=AssertionError('No navigation')):
+            run(config, duration=.1, camera_factory=lambda settings: self.camera,
+                link_factory=serial, clock=lambda: self.now, sleep=sleep,
+                report=lambda message: None)
+            snapshots = [call.args[0] for call in recognition.return_value.step.call_args_list]
+            self.assertTrue(snapshots)
+            self.assertTrue(all(s.ready and s.state == 'reconhecimento_ativo' for s in snapshots))
+            self.assertTrue(all(s.recognition_frame is frame for s in snapshots))
+            recognition.return_value.close.assert_called_once()
+        serial.assert_not_called()
+        self.camera.close.assert_called_once()
+
     def test_run_honors_duration_with_no_camera_frames(self):
         def sleep(seconds):
             self.now += seconds

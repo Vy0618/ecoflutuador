@@ -45,8 +45,8 @@ O [`config.json`](config.json) centraliza câmera, caminhos, detector e navegaç
 | ECHO do HC-SR04 1 | ESP32 GPIO19 | Distância 1 |
 | ECHO do HC-SR04 2 | ESP32 GPIO35 | Distância 2 |
 | ECHO do HC-SR04 3 | ESP32 GPIO32 | Distância 3 |
-| ESP32 GPIO12 | Sinal do ESC esquerdo | PWM do motor esquerdo |
-| ESP32 GPIO13 | Sinal do ESC direito | PWM do motor direito |
+| ESP32 GPIO13 | Sinal do ESC esquerdo | PWM do motor esquerdo |
+| ESP32 GPIO14 | Sinal do ESC direito | PWM do motor direito |
 | ESP32 GPIO23 | OLED SDA | Dados I²C |
 | ESP32 GPIO22 | OLED SCL | Clock I²C |
 | ESP32 3V3 / GND | OLED VCC / GND | Alimentação; endereço I²C `0x3C` |
@@ -92,6 +92,15 @@ python object-ident.py --detector ssd_mobilenet --serial-port /dev/ttyAMA0 --out
 ```bash
 python object-ident.py --serial-port /dev/ttyAMA0 --output oled
 ```
+
+**Testar apenas câmera e reconhecimento, sem ESP32, ultrassônicos ou saídas de hardware:**
+
+```bash
+python object-ident.py --output none
+python object-ident.py --output none --detector yolo
+```
+
+O reconhecimento fica ativo continuamente. A janela mostra as detecções; use `--no-display` para ocultá-la e `--duration 20` para limitar o teste a 20 segundos.
 
 **Conferir JSON e caminhos efetivos, sem abrir hardware:**
 

@@ -24,8 +24,8 @@ def load_config(path=None, *, detector=None, serial_port=None, output=None,
         selected = config["detector"]
         if selected not in DETECTORS:
             raise ValueError(f"Detector inválido: {selected}")
-        if config["serial"]["output"] not in ("motors", "oled"):
-            raise ValueError("serial.output deve ser motors ou oled")
+        if config["serial"]["output"] not in ("motors", "oled", "none"):
+            raise ValueError("serial.output deve ser motors, oled ou none")
         if not isinstance(config["serial"]["port"], str) or not config["serial"]["port"].strip():
             raise ValueError("serial.port deve indicar uma porta")
         if type(config["display"]["enabled"]) is not bool:

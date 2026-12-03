@@ -86,7 +86,8 @@ class Motors {
 #endif
     }
   }
-  const uint8_t pins_[2] = {12, 13};
+  // Sinais dos ESCs: motor esquerdo no GPIO13, direito no GPIO14.
+  const uint8_t pins_[2] = {13, 14};
   bool enabled_ = false;
   bool attached_[2] = {};
   int current_[2] = {1000, 1000};

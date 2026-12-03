@@ -12,7 +12,7 @@ def main(argv=None):
     parser.add_argument("--config", help="JSON de configuração; padrão: config.json do projeto")
     parser.add_argument("--detector", choices=DETECTORS)
     parser.add_argument("--serial-port")
-    parser.add_argument("--output", choices=("motors", "oled"))
+    parser.add_argument("--output", choices=("motors", "oled", "none"))
     parser.add_argument("--camera-index", type=int)
     parser.add_argument("--no-display", action="store_const", const=False, default=None, dest="display")
     parser.add_argument("--duration", type=float, help="Limitar execução a N segundos")
@@ -27,7 +27,10 @@ def main(argv=None):
             print(json.dumps(config, indent=2, ensure_ascii=False))
             return 0
         print(f"Configuração: {config['config_file']} | detector selecionado: {config['detector']}")
-        print("Aguardando autorização dos ultrassônicos para reconhecimento e navegação.")
+        if config["serial"]["output"] == "none":
+            print("Teste de reconhecimento contínuo, sem saídas para hardware.")
+        else:
+            print("Aguardando autorização dos ultrassônicos para reconhecimento e navegação.")
         from ecoflutuador.runtime import run
         run(config, duration=args.duration)
         return 0
