@@ -57,6 +57,42 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 load_config(path, detector='yolo')
 
+    def test_navigation_timeouts_are_required_positive_finite_and_bounded(self):
+        for key, maximum in (('max_result_age_ms', 3000), ('target_hold_ms', 3000),
+                             ('target_reacquire_ms', 30000)):
+            for value in (0, -1, True, float('nan'), float('inf'), maximum + 1, '1000', None):
+                with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as directory:
+                    config = load_config()
+                    if value is None:
+                        del config['navigation'][key]
+                    else:
+                        config['navigation'][key] = value
+                    path = Path(directory) / 'config.json'
+                    path.write_text(json.dumps(config))
+                    with self.assertRaises(ValueError):
+                        load_config(path)
+
+    def test_association_settings_validate_bounds_and_types(self):
+        invalid = {
+            'target_distance_growth_px_s': (-1, True, float('inf'), '90'),
+            'target_distance_cap_px': (89, 0, float('nan')),
+            'target_max_size_ratio': (1, 0, 11),
+            'target_approach_size_ratio': (1.5, 11, True, float('nan')),
+            'target_approach_growth_ms': (0, 3001, True, float('inf')),
+            'target_ambiguity_margin': (-.1, 1.1, True),
+            'horizontal_smoothing_ms': (-1, 501, True, float('nan'), '100'),
+            'horizontal_max_lag_ratio': (-.01, .16, True, float('inf')),
+        }
+        for key, values in invalid.items():
+            for value in values:
+                with self.subTest(key=key, value=value), tempfile.TemporaryDirectory() as directory:
+                    config = load_config()
+                    config['navigation'][key] = value
+                    path = Path(directory) / 'config.json'
+                    path.write_text(json.dumps(config))
+                    with self.assertRaises(ValueError):
+                        load_config(path)
+
     def test_invalid_control_interval_fails_before_hardware(self):
         config = load_config()
         config['runtime']['control_interval_s'] = 0
@@ -136,6 +172,28 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(order, ['serial', 'camera'])
         self.assertTrue(self.transport.closed)
         self.assertEqual(self.transport.tx[-1], b's\n')
+
+    def test_recognition_only_runs_without_serial_or_navigation(self):
+        config = load_config(output='none', display=False)
+        frame = Frame(1, self.now, object())
+        self.camera.latest.return_value = frame
+        serial = Mock(side_effect=AssertionError('Serial must not open'))
+
+        def sleep(seconds):
+            self.now += seconds
+
+        with patch('ecoflutuador.runtime.Recognition') as recognition, patch(
+                'ecoflutuador.runtime.Coordinator', side_effect=AssertionError('No navigation')):
+            run(config, duration=.1, camera_factory=lambda settings: self.camera,
+                link_factory=serial, clock=lambda: self.now, sleep=sleep,
+                report=lambda message: None)
+            snapshots = [call.args[0] for call in recognition.return_value.step.call_args_list]
+            self.assertTrue(snapshots)
+            self.assertTrue(all(s.ready and s.state == 'reconhecimento_ativo' for s in snapshots))
+            self.assertTrue(all(s.recognition_frame is frame for s in snapshots))
+            recognition.return_value.close.assert_called_once()
+        serial.assert_not_called()
+        self.camera.close.assert_called_once()
 
     def test_run_honors_duration_with_no_camera_frames(self):
         def sleep(seconds):

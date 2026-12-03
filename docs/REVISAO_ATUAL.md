@@ -1,5 +1,55 @@
 # Revisão do EcoFlutuador — 1 de dezembro de 2026
 
+## Revisão adicional — 3 de dezembro de 2026
+
+O histórico confirma que `target_hold_ms` mudou de 200 para 1000 no commit
+`3e50434` e permanece assim em `d899d08`. O carregador preserva esse valor,
+o coordenador o converte para segundos e a serial recebe o prazo calculado.
+A ESP32 não recebe `target_hold_ms`: mantém o último comando enquanto autorizada,
+até receber `s`, encerrar a janela de 30 segundos ou vencer o watchdog de 3 segundos.
+O reenvio a cada 100 ms não reinicia a rampa dos motores.
+
+Foi corrigida a ordem do ciclo Python: antes ele enviava o comando anterior
+(inclusive `s` por expiração) e só depois consumia o resultado pronto da
+inferência. Isso podia produzir uma parada seguida de retomada no próximo ciclo,
+mesmo com uma nova detecção válida já disponível. Como `s` zera imediatamente
+o PWM e a retomada usa uma rampa nominal de 400 ms, a interrupção poderia ter
+efeito físico maior que um ciclo Python. Agora o resultado é consumido antes
+do envio, com nova verificação da autorização e do prazo antes da escrita.
+Isso não elimina pausas quando realmente não existe resultado válido no prazo.
+
+Pontos que podem parecer inconsistência, mas são regras distintas:
+
+- A imagem mostra caixas por até 500 ms desde a conclusão, independentemente
+  de terem sido aceitas pelo controle. O comando pode continuar sem caixa visível.
+- Capturas com idade de 1000 ms ou mais são rejeitadas no controle com a
+  configuração atual, mesmo que a inferência tenha acabado de terminar.
+- Uma caixa que muda mais de 90 pixels em relação ao alvo acompanhado não
+  renova o prazo. Após três resultados sem associação, o alvo é liberado;
+  a seleção de outro ocorre em um resultado posterior.
+- Uma nova detecção associada em outra região pode mudar a direção imediatamente.
+  A retenção protege a ausência de detecção, não congela a direção por um segundo.
+- Chegada visual e fim da janela param o movimento sem aguardar a retenção.
+- O modo `--output none` não executa navegação nem retenção de comandos.
+
+Foi acrescentado `--diagnostics` para mostrar o valor efetivo, latência da
+inferência, associação, rejeição por idade, chegada e prazo restante. As mensagens
+descrevem decisões do Python, não confirmam PWM físico ou entrega pela UART.
+Para investigar, usar o modo OLED com ativação por ultrassom e registrar o
+terminal durante a falha. `--no-display` também permite comparar o comportamento
+sem chamadas da interface gráfica no ciclo de controle.
+
+Verificação: **51 testes passaram** com `.venv/bin/python scripts/test_new_version.py`,
+incluindo ambos os modelos em CPU, retenções de 500/1000/1500 ms, vários resultados
+vazios sem encurtar o prazo, resultado novo no limite de expiração, fim de janela
+entre decisão e envio e repetição/parada/watchdog no firmware simulado.
+A simulação C++ ainda esperava os pinos antigos 12/13; foi atualizada para os
+pinos 13/14 já presentes no firmware. O código do firmware não foi alterado.
+Nenhuma placa foi gravada e nenhum teste físico foi realizado. A causa do
+comportamento observado no equipamento ainda precisa ser confirmada com os logs.
+
+O restante deste documento preserva a revisão anterior.
+
 ## Escopo e histórico
 
 Revisados os módulos Python ativos, firmware, configuração, testes e histórico

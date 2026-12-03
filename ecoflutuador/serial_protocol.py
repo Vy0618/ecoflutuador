@@ -1,4 +1,5 @@
 """UART sem espera por ACK de movimento. Usar em uma única thread de controle."""
+import os
 import threading
 import time
 
@@ -30,7 +31,12 @@ class SerialProtocol:
         self._buffer = bytearray()
         self._discarding = False
         self._configuration = f"{'MOTORES' if output == 'motors' else 'OLED'}:1"
-        self._connection = serial_factory(port, self.BAUD, timeout=0, write_timeout=.1, exclusive=True)
+        # Exclusão via flock existe no backend POSIX; Windows usa a abertura
+        # exclusiva nativa da porta COM pelo PySerial.
+        options = {"timeout": 0, "write_timeout": .1}
+        if os.name == 'posix':
+            options['exclusive'] = True
+        self._connection = serial_factory(port, self.BAUD, **options)
         self._deadline = clock() + self.STARTUP_TIMEOUT_S
         try:
             self._connection.reset_input_buffer()

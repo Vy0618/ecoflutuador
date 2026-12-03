@@ -24,8 +24,8 @@ def load_config(path=None, *, detector=None, serial_port=None, output=None,
         selected = config["detector"]
         if selected not in DETECTORS:
             raise ValueError(f"Detector inválido: {selected}")
-        if config["serial"]["output"] not in ("motors", "oled"):
-            raise ValueError("serial.output deve ser motors ou oled")
+        if config["serial"]["output"] not in ("motors", "oled", "none"):
+            raise ValueError("serial.output deve ser motors, oled ou none")
         if not isinstance(config["serial"]["port"], str) or not config["serial"]["port"].strip():
             raise ValueError("serial.port deve indicar uma porta")
         if type(config["display"]["enabled"]) is not bool:
@@ -38,6 +38,8 @@ def load_config(path=None, *, detector=None, serial_port=None, output=None,
                                       ("runtime", "command_interval_s", 1),
                                       ("display", "bottom_zone_ratio", 1),
                                       ("navigation", "target_hold_ms", 3000),
+                                      ("navigation", "max_result_age_ms", 3000),
+                                      ("navigation", "target_reacquire_ms", 30000),
                                       (selected, "confidence_threshold", 1)):
             value = config[section][key]
             if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= maximum:
@@ -56,12 +58,22 @@ def load_config(path=None, *, detector=None, serial_port=None, output=None,
         if not isinstance(classes, list) or not classes or any(not isinstance(c, str) or not c for c in classes):
             raise ValueError(f"{selected}.detection_types deve ser uma lista de classes")
         navigation = config['navigation']
-        if type(navigation['target_missing_frames']) is not int or navigation['target_missing_frames'] < 1:
-            raise ValueError('navigation.target_missing_frames deve ser inteiro positivo')
         for key, maximum in (('target_max_distance_px', 10000), ('horizontal_hysteresis_ratio', .15)):
             value = navigation[key]
             if type(value) not in (int, float) or not math.isfinite(value) or not 0 < value <= maximum:
                 raise ValueError(f'navigation.{key} inválido')
+        for key, minimum, maximum in (('target_distance_growth_px_s', 0, 10000),
+                                      ('target_distance_cap_px', navigation['target_max_distance_px'], 10000),
+                                      ('target_max_size_ratio', 1.01, 10),
+                                      ('target_approach_size_ratio', navigation['target_max_size_ratio'], 10),
+                                      ('target_approach_growth_ms', 1, 3000),
+                                      ('target_ambiguity_margin', 0, 1),
+                                      ('horizontal_smoothing_ms', 0, 500),
+                                      ('horizontal_max_lag_ratio', 0, .15)):
+            value = navigation[key]
+            if (type(value) not in (int, float) or not math.isfinite(value)
+                    or not minimum <= value <= maximum):
+                raise ValueError(f'navigation.{key} deve estar entre {minimum} e {maximum}')
         # Normaliza ambos os perfis; exige arquivos apenas do selecionado.
         for name in DETECTORS:
             for key in ("model_path", "config_path", "labels_path"):

@@ -16,7 +16,7 @@ void measure() {
 void checkPulses(int left, int right) {
   const auto duty = [](int pulse) { return (pulse * 65536u + 10000u) / 20000u; };
 #if TEST_CORE_VERSION >= 3
-  assert(testDuty[12] == duty(left) && testDuty[13] == duty(right));
+  assert(testDuty[13] == duty(left) && testDuty[14] == duty(right));
 #else
   assert(testDuty[0] == duty(left) && testDuty[1] == duty(right));
 #endif
@@ -26,7 +26,7 @@ int main(int argc, char** argv) {
   const std::string scenario = argc > 1 ? argv[1] : "motors";
   if (scenario == "oled_failed") display.initialize = false;
   if (scenario == "pwm_failed") {
-    testPwmFailures[1] = testPwmFailures[13] = true;
+    testPwmFailures[1] = testPwmFailures[14] = true;
   }
   setup();
   assert(!configured && !ready && !window.active());
@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
   send(configuration.substr(8));
   if (scenario == "oled_failed" || scenario == "pwm_failed") {
     assert(!ready && !configured);
-    assert(!testPwmAttached[12] && !testPwmAttached[13]);
+    assert(!testPwmAttached[13] && !testPwmAttached[14]);
     assert(commandSerial.output.find(scenario == "oled_failed" ? "ERROR:OLED" : "ERROR:PWM") != std::string::npos);
     return 0;
   }
@@ -96,6 +96,19 @@ int main(int argc, char** argv) {
   send("w\n");
   for (int i = 0; i < 25; ++i) { testClock += 20; loop(); }
   if (!oled) checkPulses(1300, 1300);
+
+  // O Python reenvia durante a retenção. Repetições não reiniciam a rampa
+  // nem fazem o firmware parar após um segundo por conta própria.
+  for (int i = 0; i < 12; ++i) {
+    testClock += 100;
+    send("w\n");
+    assert(currentCommand == 'w');
+    if (!oled) checkPulses(1300, 1300);
+  }
+  send("s\n");
+  assert(window.active() && currentCommand == 's');
+  if (!oled) checkPulses(1000, 1000);
+  send("w\n");
   testClock = lastCommandAt + 3000;
   loop();
   assert(currentCommand == 's' && window.active());
@@ -127,6 +140,6 @@ int main(int argc, char** argv) {
   send("CONFIG:OLED:1\n");
   assert(ready && oledOnly);
   assert(window.active() == oled);  // Repetição do mesmo modo preserva a janela.
-  assert(!testPwmAttached[12] && !testPwmAttached[13]);
+  assert(!testPwmAttached[13] && !testPwmAttached[14]);
   assert(display.shown.find("Dist") != std::string::npos);
 }

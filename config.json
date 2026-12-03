@@ -20,16 +20,25 @@
   },
   "detection_interval_ms": 100,
   "navigation": {
-    "target_hold_ms": 1000,
+    "max_result_age_ms": 1500,
+    "target_hold_ms": 1250,
+    "target_reacquire_ms": 2000,
     "target_max_distance_px": 90,
-    "target_missing_frames": 3,
-    "horizontal_hysteresis_ratio": 0.03
+    "target_distance_growth_px_s": 90,
+    "target_distance_cap_px": 180,
+    "target_max_size_ratio": 2.0,
+    "target_approach_size_ratio": 3.0,
+    "target_approach_growth_ms": 200,
+    "target_ambiguity_margin": 0.10,
+    "horizontal_hysteresis_ratio": 0.03,
+    "horizontal_smoothing_ms": 100,
+    "horizontal_max_lag_ratio": 0.05
   },
   "ssd_mobilenet": {
     "model_path": "models/ssd_ecoflutuador/frozen_inference_graph.pb",
     "config_path": "models/ssd_ecoflutuador/ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt",
     "labels_path": "models/ssd_ecoflutuador/coco.names",
-    "confidence_threshold": 0.45,
+    "confidence_threshold": 0.35,
     "input_width": 320,
     "input_height": 320,
     "detection_types": [
