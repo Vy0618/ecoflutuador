@@ -19,9 +19,10 @@ class Snapshot:
 
 
 class Coordinator:
-    def __init__(self, config, link, camera, *, clock=time.monotonic):
+    def __init__(self, config, link, camera, *, clock=time.monotonic, diagnostic=None):
         self.config, self.link, self.camera = config, link, camera
         self.clock = clock
+        self.diagnostic = diagnostic
         self._window = None
         self._valid_after = clock()
         self._last_frame = None
@@ -31,6 +32,10 @@ class Coordinator:
         self._valid_until = 0.0
         self._last_result = -1
         self._sent_command = 's'
+
+    def _trace(self, message):
+        if self.diagnostic is not None:
+            self.diagnostic(f"[controle {self.clock():.3f}] {message}")
 
     @property
     def command(self):
@@ -47,8 +52,11 @@ class Coordinator:
         # Resultado recém-concluído pode ter vindo de uma imagem já obsoleta.
         hold = self.config['navigation']['target_hold_ms'] / 1000
         if not result.frame.captured_at <= result.completed_at <= self.clock():
+            self._trace(f"frame={result.frame.sequence} rejeitado: tempos inválidos")
             return False
         if self.clock() - result.frame.captured_at >= hold:
+            self._trace(f"frame={result.frame.sequence} rejeitado: imagem antiga "
+                        f"idade_ms={(self.clock() - result.frame.captured_at) * 1000:.0f}")
             return False
         deadline = result.completed_at + self.config['navigation']['target_hold_ms'] / 1000
         if result.completed_at > self.clock() or deadline <= self.clock():
@@ -59,6 +67,12 @@ class Coordinator:
         if decision.target is not None:
             self._command = decision.command
             self._valid_until = deadline
+        self._trace(f"frame={result.frame.sequence} "
+                    f"inferencia_ms={(result.completed_at - result.frame.captured_at) * 1000:.0f} "
+                    f"deteccoes={len(result.detections)} "
+                    f"alvo={'associado' if decision.target is not None else 'ausente/sem associação'} "
+                    f"chegada={decision.arrived} comando={self.command} "
+                    f"restante_ms={max(0, self._valid_until - self.clock()) * 1000:.0f}")
         # Resultado vazio não renova o prazo: conserva o comando só até vencer.
         return decision.arrived and not was_arrived
 
@@ -75,11 +89,15 @@ class Coordinator:
             self._valid_until = 0.0
             self._last_result = -1
 
-    def step(self):
+    def send_pending(self):
+        """Revalida a janela e envia a decisão mais recente, após a inferência."""
         self.link.poll()
         self._sync_window()
         command = self.command
         if self.link.ready and (command != self._sent_command or self.clock() >= self._next_send):
+            if command != self._sent_command:
+                self._trace(f"comando={command} anterior={self._sent_command} "
+                            f"restante_ms={max(0, self._valid_until - self.clock()) * 1000:.0f}")
             self.link.send(command, activation_id=self.link.gate.activation_id,
                            valid_until=self._valid_until)
             self._sent_command = command
@@ -89,6 +107,12 @@ class Coordinator:
             self._next_send = self.clock() + self.config["runtime"]["command_interval_s"]
         # send() também lê a UART; sincroniza antes de aceitar qualquer frame.
         self._sync_window()
+
+    def step(self, *, send_commands=True):
+        self.link.poll()
+        self._sync_window()
+        if send_commands:
+            self.send_pending()
         gate = self.link.gate
         preview = self.camera.latest()
         frame = None
@@ -101,7 +125,7 @@ class Coordinator:
 
 
 def run(config, *, duration=None, link_factory=SerialProtocol, camera_factory=Camera,
-        clock=time.monotonic, sleep=time.sleep, report=print):
+        clock=time.monotonic, sleep=time.sleep, report=print, diagnostics=False):
     cv2 = None
     if config["display"]["enabled"]:
         import cv2
@@ -122,16 +146,22 @@ def run(config, *, duration=None, link_factory=SerialProtocol, camera_factory=Ca
         if not recognition_only:
             link = link_factory(config["serial"]["port"], output=config["serial"]["output"])
             cleanup.callback(link.close)
-            coordinator = Coordinator(config, link, camera, clock=clock)
+            coordinator = Coordinator(config, link, camera, clock=clock,
+                                      diagnostic=report if diagnostics else None)
+            if diagnostics:
+                report(f"Retenção: {config['navigation']['target_hold_ms']} ms | "
+                       f"reenvio: {config['runtime']['command_interval_s'] * 1000:g} ms")
         while duration is None or clock() - started < duration:
             if recognition_only:
                 preview = camera.latest()
                 snapshot = Snapshot("reconhecimento_ativo", True, 1, preview, preview)
             else:
-                snapshot = coordinator.step()
+                snapshot = coordinator.step(send_commands=False)
             result = recognition.step(snapshot)
             if coordinator is not None and coordinator.accept(result):
                 report("Objetivo detectado: centro da caixa alcançou a linha inferior; parada solicitada.")
+            if coordinator is not None:
+                coordinator.send_pending()
             status = (snapshot.ready, snapshot.state, snapshot.activation_id)
             if status != previous:
                 report(f"{'Pronto' if snapshot.ready else 'Configurando ESP32'} | "

@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -10,7 +10,7 @@ from ecoflutuador.camera import Frame
 from ecoflutuador.detection.types import Detection
 from ecoflutuador.inference import Result
 from ecoflutuador.navigation import Navigation
-from ecoflutuador.runtime import Coordinator
+from ecoflutuador.runtime import Coordinator, run
 from ecoflutuador.serial_protocol import SerialProtocol
 from test_serial_protocol import Transport
 
@@ -148,6 +148,72 @@ class ControlTests(unittest.TestCase):
         self.link.send('w', activation_id=1, valid_until=self.now + .2)
         self.assertEqual(self.transport.tx[-1], b's\n')
         self.assertNotIn(b'w\n', self.transport.tx)
+
+    def test_configured_hold_reaches_serial_and_missing_frames_do_not_shorten_it(self):
+        for hold_ms in (500, 1000, 1500):
+            with self.subTest(hold_ms=hold_ms):
+                self.config['navigation']['target_hold_ms'] = hold_ms
+                start = self.now
+                self.control.accept(self.result([bottle(320)]))
+                self.control.step()
+                for index in range(1, 5):
+                    self.now = start + hold_ms / 1000 * index / 5
+                    self.control.accept(self.result([]))
+                    self.control.step()
+                    self.assertEqual(self.transport.tx[-1], b'w\n')
+                self.now = start + hold_ms / 1000 + .001
+                self.control.step()
+                self.assertEqual(self.transport.tx[-1], b's\n')
+
+    def test_run_consumes_ready_result_before_sending_expired_command(self):
+        # No terceiro ciclo, o prazo inicial venceu mas há resultado fresco
+        # aguardando consumo. Não deve sair um s entre os dois comandos w.
+        self.config['display']['enabled'] = False
+        camera = Mock()
+        camera.latest.return_value = None
+        ticks = []
+
+        def sleep(seconds):
+            ticks.append(list(self.transport.tx))
+            self.now += .5005
+
+        with patch('ecoflutuador.runtime.Recognition') as recognition:
+            initial = self.result([bottle(320)])
+            recognition.return_value.step.side_effect = lambda snapshot: (
+                initial if self.now < 2 else self.result([bottle(320)]))
+            self.transport.tx.clear()
+            run(self.config, duration=1.1, link_factory=lambda *a, **k: self.link,
+                camera_factory=lambda settings: camera, clock=lambda: self.now,
+                sleep=sleep, report=lambda message: None)
+        self.assertEqual(len(ticks), 3)
+        self.assertEqual(ticks[1][-1], b'w\n')
+        self.assertEqual(ticks[2][-1], b'w\n')
+        self.assertEqual(ticks[0], [b'w\n'])
+        self.assertNotIn(b's\n', ticks[2])
+        self.assertEqual(self.transport.tx[-1], b's\n')  # Encerramento.
+
+    def test_window_ending_between_result_and_send_prevents_movement(self):
+        self.control.step(send_commands=False)
+        self.control.accept(self.result([bottle(320)]))
+        self.transport.tx.clear()
+        self.transport.rx.extend(b'INICIAR:0\n')
+        self.control.send_pending()
+        self.assertNotIn(b'w\n', self.transport.tx)
+        self.assertEqual(self.control.command, 's')
+
+    def test_diagnostics_explain_old_images_and_lost_association(self):
+        from dataclasses import replace
+        messages = []
+        self.control.diagnostic = messages.append
+        self.control.accept(self.result([bottle(100)]))
+        self.now += .1
+        self.control.accept(self.result([bottle(540)]))
+        self.assertIn('ausente/sem associação', messages[-1])
+        self.assertEqual(self.control.command, 'd')
+        old = self.result([bottle(100)])
+        self.now += 1.1
+        self.control.accept(replace(old, completed_at=self.now))
+        self.assertIn('imagem antiga', messages[-1])
 
 
 if __name__ == '__main__':

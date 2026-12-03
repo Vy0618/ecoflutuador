@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import sys
 import threading
 import unittest
@@ -56,7 +57,10 @@ class ProtocolTests(unittest.TestCase):
         return self.link.gate.activation_id
 
     def test_startup_requires_correct_configuration_and_ready(self):
-        self.assertEqual(self.options, (("test", 115200), {"timeout": 0, "write_timeout": .1, "exclusive": True}))
+        expected = {"timeout": 0, "write_timeout": .1}
+        if os.name == 'posix':
+            expected['exclusive'] = True
+        self.assertEqual(self.options, (("test", 115200), expected))
         self.assertEqual(self.transport.tx, [b"s\n", b"CONFIG:MOTORES:1\n"])
         self.receive(b"READY\nINICIAR:1\n")
         self.assertFalse(self.link.ready)
@@ -69,6 +73,7 @@ class ProtocolTests(unittest.TestCase):
         self.receive(b"INICIAR:1\n")
         self.assertTrue(self.link.gate.recognition_enabled)
 
+    @unittest.skipUnless(os.name == 'posix', 'Pseudoterminal requer POSIX')
     def test_port_excludes_second_instance_and_can_be_reopened(self):
         import os
         import pty

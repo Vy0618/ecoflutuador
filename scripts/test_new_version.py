@@ -8,7 +8,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'tests'))
 MODULES = (
     'test_operating_state', 'test_serial_protocol', 'test_new_firmware',
-    'test_stage5', 'test_stage6', 'test_stage7',
+    'test_stage5', 'test_stage6', 'test_stage7', 'test_cli',
 )
 
 if __name__ == '__main__':

@@ -59,9 +59,12 @@ O padrão do programa é `/dev/ttyAMA0`, com UART a 115200 baud. Confirme se ess
 
 ## 4. Comandos úteis
 
-Execute na raiz do projeto. Após criar o ambiente, mantenha-o ativado.
+Raspberry Pi e laptop Linux usam o mesmo `object-ident.py` e o mesmo
+[`config.json`](config.json). Em ambos os casos, a comunicação com a ESP32 é
+serial a 115200 baud: pelos GPIOs na Raspberry ou pelo USB no laptop.
 
-**Instalar dependências:**
+Execute os comandos na raiz do projeto. Prepare o ambiente no equipamento que
+executará o reconhecimento e mantenha-o ativado:
 
 ```bash
 python3 -m venv .venv
@@ -69,13 +72,48 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-**Executar ultrassônicos, SSD e motores:**
+Selecione a câmera em `config.json`:
+
+```json
+"camera": {
+  "device_index": 0,
+  "width": 640,
+  "height": 480,
+  "fps": 30
+}
+```
+
+`device_index` depende da numeração do sistema. Comece com `0` para uma única
+webcam na Raspberry ou a câmera integrada do laptop. Uma câmera externa pode
+usar `1`, `2` ou outro índice; confira a imagem. `--camera-index 1` substitui
+esse valor apenas naquela execução.
+
+### 4.1 Integrado com a Raspberry Pi — serial pelos GPIOs
+
+A câmera fica conectada à Raspberry, que executa reconhecimento e navegação.
+A ESP32 usa o firmware **`esp32`**, recebendo comandos pela UART2 nos GPIOs 16/17.
+As ligações estão na tabela da seção 3. A porta operacional dos exemplos é
+`/dev/ttyAMA0`; confirme o mapeamento da UART na Raspberry.
+
+**Compilar e gravar a ESP32:** execute no equipamento conectado à placa por USB.
+Substitua `/dev/ttyUSB0` pela porta indicada na listagem.
+
+```bash
+pio device list
+pio run -d firmware/ControleESP32 -e esp32
+pio run -d firmware/ControleESP32 -e esp32 -t upload --upload-port /dev/ttyUSB0
+```
+
+A porta USB acima serve para gravação. Durante a operação deste perfil, os
+comandos chegam pela UART2 ligada à Raspberry.
+
+**Executar na Raspberry com SSD e motores:**
 
 ```bash
 python object-ident.py --detector ssd_mobilenet --serial-port /dev/ttyAMA0 --output motors
 ```
 
-**Executar com YOLO:**
+**Executar com YOLO e motores:**
 
 ```bash
 python object-ident.py --detector yolo --serial-port /dev/ttyAMA0 --output motors
@@ -84,62 +122,103 @@ python object-ident.py --detector yolo --serial-port /dev/ttyAMA0 --output motor
 **Executar sem janela, por SSH:**
 
 ```bash
-python object-ident.py --detector ssd_mobilenet --serial-port /dev/ttyAMA0 --output motors --no-display
+python object-ident.py --serial-port /dev/ttyAMA0 --output motors --no-display
 ```
 
-**Testar com OLED, sem PWM nos motores — ultrassônicos continuam necessários:**
+**Testar comandos e retenção no OLED, sem PWM nos motores:**
 
 ```bash
-python object-ident.py --serial-port /dev/ttyAMA0 --output oled
+python object-ident.py --serial-port /dev/ttyAMA0 --output oled --diagnostics
 ```
 
-**Testar apenas câmera e reconhecimento, sem ESP32, ultrassônicos ou saídas de hardware:**
+Os modos `motors` e `oled` dependem da ativação pelos ultrassônicos.
+
+### 4.2 ESP32 conectada ao laptop — serial pelo USB
+
+O laptop executa reconhecimento e navegação com sua câmera integrada ou uma
+webcam externa. Conecte a ESP32 ao laptop com um cabo USB de dados e use o
+firmware **`esp32-usb`**. Nesse perfil, os comandos passam pelo USB/UART0 da placa.
+A Raspberry não participa do teste.
+
+**Identificar a porta, compilar e gravar a ESP32:**
+
+```bash
+python object-ident.py --list-ports
+pio run -d firmware/ControleESP32 -e esp32-usb
+pio run -d firmware/ControleESP32 -e esp32-usb -t upload --upload-port /dev/ttyUSB0
+```
+
+Substitua `/dev/ttyUSB0` pela porta listada; ela também pode ser `/dev/ttyACM0`.
+Feche o monitor serial antes de executar o Python. Neste cenário, a mesma porta
+USB é usada para gravar a placa e, depois, trocar os comandos.
+
+**Testar comandos e retenção no OLED, sem PWM nos motores:**
+
+```bash
+python object-ident.py --serial-port /dev/ttyUSB0 --output oled --diagnostics
+```
+
+**Executar com SSD e motores:**
+
+```bash
+python object-ident.py --detector ssd_mobilenet --serial-port /dev/ttyUSB0 --output motors
+```
+
+**Executar com YOLO e motores:**
+
+```bash
+python object-ident.py --detector yolo --serial-port /dev/ttyUSB0 --output motors
+```
+
+Os ultrassônicos continuam necessários nos modos `oled` e `motors`: a ESP32
+mantém a janela de reconhecimento de 30 segundos e as mesmas regras de controle.
+Para voltar à ligação com a Raspberry pelos GPIOs, grave novamente o perfil
+`esp32`, conforme a seção 4.1.
+
+**Testar apenas a câmera e o reconhecimento no laptop:**
 
 ```bash
 python object-ident.py --output none
 python object-ident.py --output none --detector yolo
 ```
 
-O reconhecimento fica ativo continuamente. A janela mostra as detecções; use `--no-display` para ocultá-la e `--duration 20` para limitar o teste a 20 segundos.
+Esse teste não exige ESP32 nem ultrassônicos. O reconhecimento é contínuo e
+não executa navegação ou retenção de comandos. Também pode ser usado na Raspberry.
+Mais detalhes estão no [guia de testes no computador](docs/TESTES_NO_COMPUTADOR.md).
 
-**Conferir JSON e caminhos efetivos, sem abrir hardware:**
+**Opções e verificações comuns aos dois cenários:**
+
+| Opção adicional | Efeito |
+|---|---|
+| `--camera-index 1` | Selecionar outra câmera nesta execução |
+| `--duration 20` | Encerrar após 20 segundos |
+| `--no-display` | Executar sem janela |
+| `--diagnostics` | Mostrar tempos, associação do alvo e retenção nos modos `oled` ou `motors` |
+| `--config perfil.json` | Carregar outro JSON |
+| `--help` | Listar argumentos |
+
+O diagnóstico informa o prazo configurado, o tempo da inferência, a associação
+do alvo, imagens rejeitadas por idade e mudanças de comando. As caixas na imagem
+mostram detecções do modelo, inclusive as não aceitas para controlar o movimento.
+
+Para conferir configuração e caminhos, sem abrir hardware:
 
 ```bash
 python object-ident.py --check-config
 python object-ident.py --detector yolo --check-config
 ```
 
-| Opção adicional | Efeito |
-|---|---|
-| `--config perfil.json` | Carregar outro JSON |
-| `--camera-index 1` | Selecionar outra câmera |
-| `--duration 20` | Encerrar após 20 segundos |
-| `--help` | Listar argumentos |
-
-Para encerrar: **Ctrl+C**, **Q**, **Esc** ou fechar a janela. O programa solicita parada antes de fechar a UART.
-
-**Compilar o firmware para UART2:**
-
-```bash
-pio run -d firmware/ControleESP32 -e esp32
-```
-
-**Gravar o firmware via USB — substituir a porta pela identificada no equipamento:**
-
-```bash
-pio device list
-pio run -d firmware/ControleESP32 -e esp32 -t upload --upload-port /dev/ttyUSB0
-```
-
-A porta de gravação USB é diferente da UART usada durante a operação. Para comunicação de bancada pelo USB, compile/grave com `-e esp32-usb` e informe a porta USB em `--serial-port`.
-
-**Testes da nova versão, sem hardware:**
+Para executar os testes de software, sem acionar hardware:
 
 ```bash
 python scripts/test_new_version.py
 ```
 
-A simulação do firmware requer `g++`. Os testes históricos estão preservados em `tests/legacy/`, fora da descoberta padrão.
+A simulação do firmware requer `g++`. Os testes históricos estão preservados em
+`tests/legacy/`, fora da descoberta padrão.
+
+Para encerrar: **Ctrl+C**, **Q**, **Esc** ou fechar a janela. Nos modos com ESP32,
+o programa solicita parada antes de fechar a serial.
 
 ## 5. Funcionamento atual
 
@@ -184,6 +263,12 @@ A linha inferior fica em **80% da altura**. Quando o centro da caixa a alcança,
 A ESP32 não prolonga a janela por receber movimentos ou novas leituras. Ao terminar os 30 segundos, para e aguarda outra leitura válida; o objeto pode continuar próximo. O Python não cria um segundo temporizador para essa janela.
 
 A falta de detecção não encerra o reconhecimento. O controle solicita ciclos de 20 ms e reenvia comandos a cada 100 ms, sem esperar `CMD_OK`. Resultados repetidos ou vazios não renovam os 1 segundo. O watchdog da ESP32 para os motores após três segundos sem comando válido, sem cancelar a janela.
+
+O controle consome o resultado disponível antes de enviar o comando de cada
+ciclo, revalidando a autorização da ESP32 antes do envio. Isso evita enviar uma
+parada por prazo vencido imediatamente antes de consumir uma nova detecção
+válida já disponível. O prazo de 1 segundo pertence ao Python; não é enviado
+como configuração ao firmware.
 
 Os tempos dependem do processamento e da comunicação: inferências com intervalos maiores que 1 segundo podem provocar pausas entre resultados. Erros explícitos de câmera, modelo, configuração ou UART são apresentados com solicitação de parada.
 
