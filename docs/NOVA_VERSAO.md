@@ -75,7 +75,7 @@ objetos detectados. O protocolo não cria threads ou processos por conta própri
 | Raspberry → ESP32 | `s` | Parar, inclusive antes da configuração |
 | Raspberry → ESP32 | `CONFIG:MOTORES:1` | Configurar motores com ativação ultrassônica |
 | Raspberry → ESP32 | `CONFIG:OLED:1` | Teste visual sem PWM, com ativação ultrassônica |
-| ESP32 → Raspberry | `CONFIG_REQUIRED` | Placa iniciou e solicita configuração |
+| ESP32 → Raspberry | `CONFIG_REQUIRED` | Boot concluído ou linha inválida antes da configuração; solicita configuração |
 | ESP32 → Raspberry | `CONFIG_OK:MOTORES:1` ou `CONFIG_OK:OLED:1` | Confirmar exatamente o modo recebido |
 | ESP32 → Raspberry | `ARMING` | Preparação da saída em andamento |
 | ESP32 → Raspberry | `READY` | Saída pronta após configuração |
@@ -137,16 +137,21 @@ Arquivos em `firmware/ControleESP32/`:
   de 30%, rampa de 15 us por atualização de 20 ms e parada imediata em 1000 us.
 - `platformio.ini`: ESP32 Dev Module, perfis `esp32` (UART2) e `esp32-usb`.
 
-Pinagem preservada: UART RX16/TX17, ESCs12/13, TRIG21, ECHOs19/35/32,
+Pinagem atual: UART RX16/TX17, ESCs13/14, TRIG21, ECHOs19/35/32,
 OLED SDA23/SCL22, endereço 0x3C. Os ECHOs necessitam adequação de nível para
-3,3 V. O modo OLED não gera PWM; ausência do OLED não impede o modo motores.
+3,3 V. Após configurar OLED, o modo não gera PWM; ausência do OLED não impede
+o modo motores. O boot sempre prepara os ESCs com pulso de parada antes de
+conhecer o modo solicitado pelo Python.
 
-A inicialização deixa os motores parados. Após configurar motores, o firmware
-mantém pulso mínimo por três segundos antes de enviar READY. Só então uma
-leitura nova pode ativar a janela. Configurar OLED libera READY sem preparação
-de ESCs. Repetir a mesma configuração preserva o prazo de preparação e a janela.
-Trocar de modo exige motores parados, desativa PWM anterior e volta à espera.
-Configuração em movimento solicita parada e informa erro.
+A inicialização prepara os dois ESCs em 1000 us durante três segundos antes de
+abrir a serial ou inicializar sensores e tela. A primeira configuração de motores
+reaproveita esse preparo, confirma o modo e envia READY. Só então uma leitura
+nova pode ativar a janela. Configurar OLED remove o PWM e libera READY; voltar
+a motores reinicia o preparo de três segundos. Repetir a mesma configuração
+preserva o prazo de preparação e a janela. Configuração em movimento solicita
+parada e informa erro. Linha inválida antes da configuração mantém parada e
+solicita CONFIG_REQUIRED para recuperação na mesma conexão; após configurar,
+continua gerando ERROR:COMANDO_INVALIDO.
 
 A UART processa mensagens sem esperar confirmações da Raspberry. Um comando
 válido atualiza o movimento e a ESP32 emite CMD_OK apenas como diagnóstico.

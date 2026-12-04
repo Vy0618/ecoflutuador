@@ -104,11 +104,15 @@ class FakeSerial {
   std::deque<char> input;
   std::string output;
   uint32_t baud = 0;
+  uint32_t beganAt = 0;
+  uint32_t pwmCallsAtBegin = 0;
   uint32_t config = SERIAL_8N1;
   int8_t rxPin = -1;
   int8_t txPin = -1;
   void begin(uint32_t speed, uint32_t format = SERIAL_8N1,
              int8_t rx = -1, int8_t tx = -1) {
+    beganAt = millis();
+    pwmCallsAtBegin = testPwmCalls;
     baud = speed;
     config = format;
     rxPin = rx;

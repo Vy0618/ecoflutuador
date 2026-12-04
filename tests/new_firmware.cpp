@@ -30,7 +30,17 @@ int main(int argc, char** argv) {
   }
   setup();
   assert(!configured && !ready && !window.active());
-  assert(testPwmCalls == 0);
+  if (scenario != "pwm_failed") {
+    assert(motorPwmAvailable);
+    assert(millis() >= ArmingMs);
+    assert(commandSerial.beganAt >= ArmingMs);
+    assert(commandSerial.pwmCallsAtBegin > 0);
+    assert(testPwmAttached[13] && testPwmAttached[14]);
+    checkPulses(1000, 1000);
+  } else {
+    assert(!motorPwmAvailable);
+    assert(!testPwmAttached[13] && !testPwmAttached[14]);
+  }
   assert(commandSerial.baud == 115200);
 #if ECO_SERIAL_USB
   assert(&commandSerial == &Serial);
@@ -42,6 +52,17 @@ int main(int argc, char** argv) {
   assert(testPinModes[35] == INPUT && testPinModes[32] == INPUT);
   send("w\n");
   assert(currentCommand == 's');
+
+  // Fragmento do primeiro envio/boot: pede reconfiguração, sem erro fatal.
+  // Inclui linhas longas e NUL; a próxima linha válida deve bastar.
+  for (const auto& noise : {std::string("FIG:MOTORES:1\n"),
+                            std::string(50, 'x') + "\n", std::string("x\0x\n", 4)}) {
+    commandSerial.output.clear();
+    send(noise);
+    assert(commandSerial.output.find("CONFIG_REQUIRED\n") != std::string::npos);
+    assert(commandSerial.output.find("ERROR:") == std::string::npos);
+    assert(!configured && !ready && !window.active() && currentCommand == 's');
+  }
 
   const bool oled = scenario == "oled" || scenario == "oled_failed";
   const std::string configuration = oled ? "CONFIG:OLED:1\n" : "CONFIG:MOTORES:1\n";
@@ -59,13 +80,14 @@ int main(int argc, char** argv) {
   send(configuration);
   assert(configuredAt == preparation);
   if (!oled) {
-    assert(!ready);
+    // O primeiro CONFIG usa o armamento já concluído no boot, sem desanexar PWM.
+    assert(ready);
+    assert(testDetachCalls == 0);
     checkPulses(1000, 1000);
-    testClock = preparation + 3000;
-    loop();
   }
   assert(ready && !window.active());
   assert(commandSerial.output.find("READY\n") != std::string::npos);
+  const uint32_t configuredPwmCalls = testPwmCalls;
 
   // Nenhum eco: não ativa e não bloqueia indefinidamente.
   const uint32_t before = micros();
@@ -133,7 +155,7 @@ int main(int argc, char** argv) {
   assert(currentCommand == 's');
   assert(commandSerial.output.find("ERROR:COMANDO_INVALIDO") != std::string::npos);
   assert(commandSerial.output.find("CMD_OK:s") != std::string::npos);
-  if (oled) assert(testPwmCalls == 0);
+  if (oled) assert(testPwmCalls == configuredPwmCalls);
   else checkPulses(1000, 1000);
 
   // Trocar para OLED deve remover os sinais PWM dos dois ESCs.
@@ -142,4 +164,22 @@ int main(int argc, char** argv) {
   assert(window.active() == oled);  // Repetição do mesmo modo preserva a janela.
   assert(!testPwmAttached[13] && !testPwmAttached[14]);
   assert(display.shown.find("Dist") != std::string::npos);
+
+  // OLED -> motores reanexa os ESCs e mantém parada durante três segundos.
+  send("CONFIG:MOTORES:1\n");
+  assert(configured && !ready && !window.active());
+  const uint32_t rearming = configuredAt;
+  checkPulses(1000, 1000);
+  send("w\n");
+  assert(currentCommand == 's');
+  send("CONFIG:MOTORES:1\n");
+  assert(configuredAt == rearming && !ready);
+  testClock = rearming + ArmingMs - 100;
+  loop();
+  assert(!ready && !window.active());
+  checkPulses(1000, 1000);
+  testClock = rearming + ArmingMs;
+  loop();
+  assert(ready);
+  checkPulses(1000, 1000);
 }

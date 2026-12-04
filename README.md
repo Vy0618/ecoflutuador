@@ -220,6 +220,29 @@ A simulação do firmware requer `g++`. Os testes históricos estão preservados
 Para encerrar: **Ctrl+C**, **Q**, **Esc** ou fechar a janela. Nos modos com ESP32,
 o programa solicita parada antes de fechar a serial.
 
+### Inicialização dos ESCs
+
+Ao ligar ou reiniciar a ESP32, o firmware primeiro inicializa os dois ESCs
+com PWM de 50 Hz e pulso de parada de 1000 µs durante três segundos. Só depois
+abre a serial e inicializa os ultrassônicos e a tela. Isso prepara os ESCs
+antes da primeira configuração do Python, sem comandar propulsão.
+
+Após o boot, `CONFIG_REQUIRED` solicita a configuração. O cliente já reenvia
+essa mensagem automaticamente se a abertura USB tiver reiniciado a placa e
+perdido o primeiro envio. Fragmentos inválidos recebidos antes da configuração
+também solicitam uma nova linha completa, sem encerrar a primeira tentativa.
+Depois de configurado, comandos inválidos continuam gerando erro e parada.
+
+O primeiro `CONFIG:MOTORES:1` aproveita o armamento concluído e responde
+`CONFIG_OK:MOTORES:1`, `READY` e `INICIAR:0`. Movimento continua dependendo
+de uma leitura ultrassônica válida e dos comandos de navegação.
+
+O pulso de parada no boot ocorre inclusive quando o Python depois seleciona
+OLED. Ao configurar OLED, o PWM é desligado. Voltar de OLED para motores exige
+novamente três segundos de armamento; repetir a configuração do mesmo modo
+não reinicia esse prazo. Os testes automatizados verificam essa sequência em
+simulação; o armamento físico ainda depende dos ESCs e da alimentação utilizada.
+
 ## 5. Funcionamento atual
 
 Os três prazos de navegação são independentes e configurados em `config.json`:

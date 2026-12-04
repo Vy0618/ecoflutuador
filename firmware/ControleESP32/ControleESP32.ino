@@ -24,6 +24,7 @@ bool displayAvailable = false;
 bool configured = false;
 bool ready = false;
 bool oledOnly = true;
+bool motorPwmAvailable = false;
 char currentCommand = 's';
 uint32_t configuredAt = 0;
 uint32_t lastCommandAt = 0;
@@ -57,21 +58,38 @@ void configure(bool requestOled) {
   }
   // Configuração repetida não reinicia preparação nem janela de reconhecimento.
   if (!configured || requestOled != oledOnly) {
-    motors.end();
     window = RecognitionWindow();
     ready = configured = false;
     oledOnly = requestOled;
-    if (oledOnly ? !displayAvailable : !motors.begin()) {
-      commandSerial.println(oledOnly ? "ERROR:OLED" : "ERROR:PWM");
-      return;
+    if (oledOnly) {
+      motors.end();
+      motorPwmAvailable = false;
+      if (!displayAvailable) {
+        commandSerial.println("ERROR:OLED");
+        return;
+      }
+    } else if (!motorPwmAvailable) {
+      motorPwmAvailable = motors.begin();
+      if (!motorPwmAvailable) {
+        commandSerial.println("ERROR:PWM");
+        return;
+      }
+      // Voltar do OLED exige um novo período de armamento em parada.
+      configuredAt = millis();
     }
     configured = true;
-    configuredAt = millis();
-    ready = oledOnly;
+    ready = oledOnly || static_cast<uint32_t>(millis() - configuredAt) >= ArmingMs;
   }
   commandSerial.println(oledOnly ? "CONFIG_OK:OLED:1" : "CONFIG_OK:MOTORES:1");
   commandSerial.println(ready ? "READY" : "ARMING");
   reportState();
+}
+
+void invalidCommand() {
+  stopMotors();
+  // Um fragmento recebido durante o boot não deve exigir reabrir o Python.
+  // Antes da configuração, solicita uma linha completa; nunca libera movimento.
+  commandSerial.println(configured ? "ERROR:COMANDO_INVALIDO" : "CONFIG_REQUIRED");
 }
 
 void handleLine(const char* line) {
@@ -94,8 +112,7 @@ void handleLine(const char* line) {
     commandSerial.print("CMD_OK:");
     commandSerial.println(command);
   } else {
-    stopMotors();
-    commandSerial.println("ERROR:COMANDO_INVALIDO");
+    invalidCommand();
   }
 }
 
@@ -109,8 +126,7 @@ void readCommands() {
     if (byte == '\n') {
       line[length] = '\0';
       if (invalid) {
-        stopMotors();
-        commandSerial.println("ERROR:COMANDO_INVALIDO");
+        invalidCommand();
       } else if (length) {
         handleLine(line);
       }
@@ -148,6 +164,12 @@ void updateDisplay() {
 
 void setup() {
   motors.idlePins();
+  // Primeiro prepara ambos os ESCs a 50 Hz / 1000 us, sem propulsão.
+  // Só depois abre o protocolo e inicializa sensores e tela. CONFIG_REQUIRED
+  // faz o cliente reenviar a configuração caso a abertura USB tenha resetado a placa.
+  motorPwmAvailable = motors.begin();
+  configuredAt = millis();
+  if (motorPwmAvailable) delay(ArmingMs);
   Serial.begin(115200);
 #if !ECO_SERIAL_USB
   commandSerial.begin(115200, SERIAL_8N1, 16, 17);

@@ -155,6 +155,21 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.link.poll()
 
+    def test_boot_arming_and_resynchronization_succeed_on_first_connection(self):
+        # Os envios iniciais se perdem durante o boot; o firmware pede novamente
+        # depois de preparar os ESCs. Um fragmento pede mais uma linha completa.
+        self.now = 3.1
+        self.receive(b"CONFIG_REQUIRED\n")
+        self.receive(b"CONFIG_REQUIRED\n")
+        self.assertFalse(self.link.ready)
+        self.assertFalse(self.link.gate.movement_allowed)
+        self.receive(b"CONFIG_OK:MOTORES:1\nREADY\nINICIAR:0\n")
+        self.assertTrue(self.link.ready)
+        self.assertFalse(self.link.failed)
+        self.assertFalse(self.link.gate.movement_allowed)
+        self.assertFalse(self.transport.closed)
+        self.assertEqual(self.transport.tx.count(b"CONFIG:MOTORES:1\n"), 3)
+
     def test_wrong_configuration_is_explicit_error(self):
         with self.assertRaisesRegex(RuntimeError, "Configuração diferente"):
             self.receive(b"CONFIG_OK:OLED:1\n")
